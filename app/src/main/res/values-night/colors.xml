@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Modo oscuro: mismos nombres, contraste invertido. -->
+    <color name="navy">#A9C7F5</color>
+    <color name="on_navy">#0B2342</color>
+    <color name="blue">#A9C7F5</color>
+    <color name="blue_dark">#A9C7F5</color>
+    <color name="blue_soft">#22303F</color>
+    <color name="text_primary">#E8EBF0</color>
+    <color name="text_secondary">#A3ACB9</color>
+    <color name="surface">#1B2027</color>
+    <color name="background">#11151A</color>
+    <color name="divider">#2D343E</color>
+    <color name="dot_idle">#59636F</color>
+    <color name="success">#7FD59A</color>
+    <color name="warning">#F0BE6A</color>
+    <color name="danger">#F2A29B</color>
+</resources>

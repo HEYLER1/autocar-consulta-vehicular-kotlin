@@ -61,7 +61,7 @@ public final class CurrencyConverter {
     result.setFocusable(false);
     result.setSingleLine(true);
     result.setTextSize(18);
-    result.setTextColor(Color.rgb(0, 43, 92));
+    result.setTextColor(activity.getColor(R.color.navy));
     row.addView(result, new LinearLayout.LayoutParams(0, padding * 4, 1));
     LinearLayout meta = new LinearLayout(activity);
     meta.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -77,7 +77,7 @@ public final class CurrencyConverter {
     TextView credit = new TextView(activity);
     credit.setText("Tasa diaria referencial · ExchangeRate-API ↗");
     credit.setTextSize(11);
-    credit.setTextColor(Color.rgb(0, 43, 92));
+    credit.setTextColor(activity.getColor(R.color.navy));
     credit.setTooltipText("No incluye comisiones ni el cambio de compra/venta del banco");
     credit.setOnClickListener(
         v ->

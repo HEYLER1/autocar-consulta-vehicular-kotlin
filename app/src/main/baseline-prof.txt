@@ -1,0 +1,2 @@
+HSPLcom/example/app_autocar/**->**(**)**
+Lcom/example/app_autocar/**;

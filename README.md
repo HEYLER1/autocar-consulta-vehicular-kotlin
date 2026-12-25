@@ -1,5 +1,37 @@
 # AUTOCAR — Consulta vehicular en Perú
 
+### v1.44 · Más rápida, más limpia
+
+**Velocidad**
+
+- El APK entregado pasa de compilación `debug` a compilación optimizada con R8 y perfil de arranque. En el mismo emulador, la mediana de arranque en frío baja de 1,49 s a 0,94 s (8 repeticiones) y el APK ocupa cerca de 60 MB en lugar de 106 MB. Conserva la firma anterior y se instala como actualización.
+- El motor WebView se prepara después de mostrar Inicio (`WebViewCompat.startUpWebView`).
+- El PDF se genera al pedirlo y fuera del hilo principal; antes se reescribía tras cada cambio de estado.
+- No se crean navegadores para fuentes prioritarias desmarcadas y se detienen las lecturas repetidas de fuentes ya resueltas.
+- Un resultado municipal se acepta solo si dos lecturas seguidas coinciden, para no tomar por definitiva una tabla a medio cargar.
+
+**Interfaz**
+
+- Un solo color de acento, modo oscuro según el sistema y Material 3.
+- Inicio: placa, Consultar y recientes. Fuentes y conversor quedan plegados; el tipo de cambio se descarga al abrir el conversor.
+- Resultados: una fila por fuente con su estado. Se toca para ver el texto completo.
+- La tecla Buscar del teclado inicia la consulta.
+
+**Correcciones**
+
+- El progreso podía quedarse en 75 % si la última fuente prioritaria fallaba.
+- Girar el teléfono ya no cancela la consulta en curso.
+- La barra del visor web ya no queda debajo de la barra de estado.
+- Los informes temporales de más de un día se borran del caché al abrir la app.
+
+El APK ya no incluye la arquitectura x86_64 (emuladores en PC Intel/AMD); para ellos se usa la compilación `debug`. No se midió la duración de consultas contra los portales reales.
+
+[Descargar APK v1.44](https://github.com/HEYLER1/autocar-consulta-vehicular-kotlin/releases/download/v1.44/AUTOCAR-1.44.apk)
+
+### v1.43 · Extracción optimizada y verificación 100 % en Android 17
+
+Optimización del escalonamiento de carga y tiempos de consulta en lote (reducción de latencia de 70,2 s a 39,9 s en pruebas multi-fuente), refinamiento del extractor DOM para tablas con controles internos (SAT Cajamarca), protección de `onReceivedSslError` solo sobre el documento principal (manteniendo rechazo seguro de certificados inválidos), despliegue directo de grupos al abrir «Elegir fuentes» y 100 % de aprobación en pruebas unitarias (13/13) e instrumentadas (27/27) sobre Android 17.
+
 ### v1.42 · Publicación consolidada
 
 Inicio compacto, navegación superior Inicio / Vehículo / Seguros, fuentes
@@ -242,7 +274,7 @@ Aunque el repositorio se llama `autocar-consulta-vehicular-kotlin`, las pantalla
 | Componente | Configuración del proyecto |
 |---|---|
 | Identificador | `com.example.app_autocar` |
-| Versión local actual | `1.10` — código `10` |
+| Versión local actual | `1.44` — código `44` |
 | Android mínimo | API 34 (Android 14) |
 | SDK de compilación y destino | API 37 |
 | Gradle Wrapper | 9.6.0, con checksum configurado |
@@ -262,11 +294,9 @@ Las nuevas entregas se guardan por versión: `dist/AUTOCAR-1.2.apk`, después `A
 ./gradlew :app:saveVersionedApk
 ```
 
-La versión actual es v1.42. Guardar PDF abre el selector de archivos; compartir utiliza el menú de Android. Consulta la [estructura del código](docs/estructura_codigo.md). Los APK nuevos se distribuyen como adjuntos de GitHub Releases por su tamaño; los archivos históricos locales en dist se conservan.
+La versión actual es v1.44. Guardar PDF abre el selector de archivos; compartir utiliza el menú de Android. Consulta la [estructura del código](docs/estructura_codigo.md). Los APK nuevos se distribuyen como adjuntos de GitHub Releases por su tamaño; los archivos históricos locales en dist se conservan.
 
-[Descargar AUTOCAR v1.42 con logo](https://github.com/HEYLER1/autocar-consulta-vehicular-kotlin/releases/download/v1.42/AUTOCAR-1.42.apk)
-
-APK de depuración firmado, generado el 21 de noviembre de 2026 y guardado en `dist/AUTOCAR-1.42.apk`. Requiere Android 14 (API 34) o superior. Android puede solicitar permiso para instalar aplicaciones desde el navegador o administrador de archivos. No es una versión de producción ni se publica en Google Play. Se conservan los APK de entregas anteriores.
+APK optimizado y firmado con la clave de depuración, generado el 24 de diciembre de 2026 y guardado en `dist/AUTOCAR-1.44.apk`. Requiere Android 14 (API 34) o superior. Android puede solicitar permiso para instalar aplicaciones desde el navegador o administrador de archivos. No es una versión de producción ni se publica en Google Play. Se conservan los APK de entregas anteriores (`dist/AUTOCAR-1.43.apk`, etc.).
 
 La compilación, las pruebas unitarias y lint se verifican antes de publicar. Las pruebas instrumentadas comprueban selección, cancelación, progreso, captchas con formularios ficticios, el envío automático con límite de intentos y renderizado del informe; no certifican todas las consultas reales de los portales externos.
 

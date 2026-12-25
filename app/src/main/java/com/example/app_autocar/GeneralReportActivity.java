@@ -1,6 +1,5 @@
 package com.example.app_autocar;
 
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -33,7 +32,7 @@ public class GeneralReportActivity extends AppCompatActivity {
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-        .setAppearanceLightStatusBars(true);
+        .setAppearanceLightStatusBars(IconActions.lightTheme(this));
     try {
       java.io.File folder = new java.io.File(getCacheDir(), "reports");
       String name = getIntent().getStringExtra("snapshot");
@@ -48,7 +47,7 @@ public class GeneralReportActivity extends AppCompatActivity {
       }
       LinearLayout root = new LinearLayout(this);
       root.setOrientation(LinearLayout.VERTICAL);
-      root.setBackgroundColor(Color.rgb(244, 247, 251));
+      root.setBackgroundColor(getColor(R.color.background));
       ViewCompat.setOnApplyWindowInsetsListener(
           root,
           (v, insets) -> {
@@ -64,16 +63,10 @@ public class GeneralReportActivity extends AppCompatActivity {
       root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
       LinearLayout hero = new LinearLayout(this);
       hero.setOrientation(LinearLayout.VERTICAL);
-      hero.setPadding(dp(22), dp(8), dp(22), dp(22));
-      GradientDrawable gradient =
-          new GradientDrawable(
-              GradientDrawable.Orientation.TL_BR,
-              new int[] {Color.rgb(0, 43, 92), Color.rgb(20, 83, 130)});
-      hero.setBackground(gradient);
+      hero.setPadding(dp(20), dp(4), dp(20), dp(4));
       body.addView(hero);
-      TextView back = text("", 14, Color.WHITE);
+      TextView back = text("", 14, getColor(R.color.navy));
       IconActions.apply(back, R.drawable.ic_back, "Volver a Inicio");
-      back.getCompoundDrawables()[0].setTint(Color.WHITE);
       back.setMinHeight(dp(48));
       back.setGravity(android.view.Gravity.CENTER_VERTICAL);
       back.setOnClickListener(v -> finish());
@@ -81,15 +74,14 @@ public class GeneralReportActivity extends AppCompatActivity {
       navigation.setGravity(android.view.Gravity.CENTER_VERTICAL);
       hero.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
       navigation.addView(back, new LinearLayout.LayoutParams(0, dp(48), 1));
-      TextView title = text("Informe del vehículo", 21, Color.WHITE);
-      title.setTypeface(null, Typeface.BOLD);
+      TextView title = text("Informe del vehículo", 14, getColor(R.color.text_secondary));
       hero.addView(title);
       TextView plate =
-          text(PlateUtils.display(data.optString("plate")), 34, Color.rgb(255, 214, 0));
+          text(PlateUtils.display(data.optString("plate")), 34, getColor(R.color.text_primary));
       plate.setTypeface(null, Typeface.BOLD);
-      plate.setPadding(0, dp(10), 0, dp(8));
+      plate.setPadding(0, 0, 0, dp(4));
       hero.addView(plate);
-      hero.addView(text(data.optString("progress"), 13, Color.WHITE));
+      hero.addView(text(data.optString("progress"), 14, getColor(R.color.text_primary)));
       java.text.SimpleDateFormat date =
           new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ROOT);
       date.setTimeZone(java.util.TimeZone.getTimeZone("America/Lima"));
@@ -98,13 +90,13 @@ public class GeneralReportActivity extends AppCompatActivity {
               "Captura del informe: "
                   + date.format(new java.util.Date(data.optLong("created")))
                   + " · Perú",
-              11,
-              Color.rgb(214, 228, 242)));
+              12,
+              getColor(R.color.text_secondary)));
       LinearLayout card = new LinearLayout(this);
       card.setOrientation(LinearLayout.VERTICAL);
       card.setPadding(dp(18), dp(18), dp(18), dp(18));
       GradientDrawable bg = new GradientDrawable();
-      bg.setColor(Color.WHITE);
+      bg.setColor(getColor(R.color.surface));
       bg.setCornerRadius(dp(16));
       card.setBackground(bg);
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
@@ -116,28 +108,28 @@ public class GeneralReportActivity extends AppCompatActivity {
       for (String part : content.trim().split("\\n\\n")) {
         if (card.getChildCount() > 0) {
           View divider = new View(this);
-          divider.setBackgroundColor(Color.rgb(231, 234, 240));
+          divider.setBackgroundColor(getColor(R.color.divider));
           LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, dp(1));
           gap.topMargin = dp(18);
           gap.bottomMargin = dp(10);
           card.addView(divider, gap);
         }
         String[] lines = part.split("\\n", 2);
-        TextView heading = text(lines[0], 15, Color.rgb(0, 43, 92));
+        TextView heading = text(lines[0], 15, getColor(R.color.navy));
         heading.setTypeface(null, Typeface.BOLD);
         heading.setPadding(0, dp(6), 0, dp(8));
         card.addView(heading);
         if (lines.length > 1) {
-          TextView details = text(lines[1], 15, Color.rgb(31, 41, 55));
+          TextView details = text(lines[1], 15, getColor(R.color.text_primary));
           details.setTextIsSelectable(true);
           card.addView(details);
         }
       }
-      TextView complete = text(data.optString("detail"), 14, Color.rgb(31, 41, 55));
+      TextView complete = text(data.optString("detail"), 14, getColor(R.color.text_primary));
       complete.setTextIsSelectable(true);
       complete.setPadding(dp(18), 0, dp(18), dp(20));
       complete.setVisibility(View.GONE);
-      TextView expand = text("Información completa", 13, Color.rgb(0, 43, 92));
+      TextView expand = text("Información completa", 13, getColor(R.color.navy));
       expand.setContentDescription("Mostrar u ocultar toda la información consultada");
       expand.setMinHeight(dp(48));
       expand.setPadding(dp(16), 0, dp(16), 0);
@@ -163,10 +155,6 @@ public class GeneralReportActivity extends AppCompatActivity {
       navigation.addView(actions, new LinearLayout.LayoutParams(-2, dp(48)));
       Button download = IconActions.button(this, R.drawable.ic_download, "Guardar PDF");
       Button share = IconActions.button(this, R.drawable.ic_share, "Compartir PDF");
-      ((com.google.android.material.button.MaterialButton) download)
-          .setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
-      ((com.google.android.material.button.MaterialButton) share)
-          .setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
       actions.addView(download, new LinearLayout.LayoutParams(dp(48), dp(48)));
       actions.addView(share, new LinearLayout.LayoutParams(dp(48), dp(48)));
       download.setEnabled(reportFile != null);

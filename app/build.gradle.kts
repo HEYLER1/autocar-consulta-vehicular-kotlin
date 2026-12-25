@@ -22,26 +22,28 @@ android {
         applicationId = "com.example.app_autocar"
         minSdk = 34
         targetSdk = 37
-        versionCode = 42
-        versionName = "1.42"
+        versionCode = 44
+        versionName = "1.44"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            // ONNX Runtime solo se empaqueta para ABIs de 64 bits y ARMv7; el resto usa el
-            // ingreso manual de captchas.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // Teléfonos. Los emuladores x86_64 se añaden solo en debug.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
     buildTypes {
         debug {
+            ndk { abiFilters += "x86_64" }
             buildConfigField("String", "PLACAPI_KEY", "\"$placApiKey\"")
         }
         release {
             buildConfigField("String", "PLACAPI_KEY", "\"\"")
+            // Misma firma que las entregas anteriores, para que se instale como actualización.
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
-                enable = false
+                enable = true
             }
         }
     }
@@ -60,8 +62,8 @@ val versionedApk = rootProject.layout.projectDirectory.file("dist/AUTOCAR-$autoc
 tasks.register<Copy>("saveVersionedApk") {
     val snapshotName = "AUTOCAR-$autocarVersion.apk"
     val snapshotFile = versionedApk.asFile
-    dependsOn("assembleDebug")
-    from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+    dependsOn("assembleRelease")
+    from(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
     into(rootProject.layout.projectDirectory.dir("dist"))
     rename { snapshotName }
     onlyIf("Preserve previously saved APK versions") { !snapshotFile.exists() }
@@ -71,6 +73,8 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.profileinstaller)
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.onnxruntime.android)
     testImplementation(libs.junit)

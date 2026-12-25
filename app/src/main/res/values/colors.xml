@@ -1,16 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- navy: único color de acento; on_navy: contenido sobre el acento. -->
     <color name="navy">#002B5C</color>
+    <color name="on_navy">#FFFFFF</color>
     <color name="blue">#002B5C</color>
     <color name="blue_dark">#001D3D</color>
-    <color name="blue_soft">#E7EEF6</color>
+    <color name="blue_soft">#E9EFF6</color>
     <color name="brand_yellow">#FFD600</color>
     <color name="brand_red">#C8102E</color>
     <color name="green">#1E9E68</color>
-    <color name="text_primary">#1A1A2E</color>
-    <color name="text_secondary">#6B7280</color>
+    <color name="text_primary">#14181F</color>
+    <color name="text_secondary">#5B6472</color>
     <color name="surface">#FFFFFF</color>
-    <color name="background">#F4F7F9</color>
-    <color name="divider">#E7EAF0</color>
+    <color name="background">#F6F7F9</color>
+    <color name="divider">#E3E7ED</color>
+    <color name="dot_idle">#B4BCC8</color>
+    <color name="success">#137333</color>
+    <color name="warning">#8A5600</color>
+    <color name="danger">#B3261E</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

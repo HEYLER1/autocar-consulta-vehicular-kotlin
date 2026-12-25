@@ -1,8 +1,6 @@
 package com.example.app_autocar;
 
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -91,10 +89,9 @@ public class SunarpServicesActivity extends AppCompatActivity {
     setContentView(R.layout.activity_sunarp_services);
     TextView back = findViewById(R.id.sunarp_back);
     IconActions.apply(back, R.drawable.ic_back, "Volver");
-    back.getCompoundDrawables()[0].setTint(Color.WHITE);
     back.setPadding(dp(14), 0, 0, 0);
     WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-        .setAppearanceLightStatusBars(true);
+        .setAppearanceLightStatusBars(IconActions.lightTheme(this));
     View root = findViewById(R.id.sunarp_root);
     ViewCompat.setOnApplyWindowInsetsListener(
         root,
@@ -115,7 +112,7 @@ public class SunarpServicesActivity extends AppCompatActivity {
     android.widget.TextView identitySettings = new android.widget.TextView(this);
     identitySettings.setText("Datos de autorrelleno");
     identitySettings.setTextSize(13);
-    identitySettings.setTextColor(Color.rgb(0, 43, 92));
+    identitySettings.setTextColor(getColor(R.color.navy));
     identitySettings.setPadding(dp(16), dp(16), dp(16), dp(16));
     identitySettings.setMinHeight(dp(48));
     identitySettings.setOnClickListener(
@@ -148,19 +145,10 @@ public class SunarpServicesActivity extends AppCompatActivity {
       ((TextView) row.findViewById(R.id.report_source_title)).setText(service.title);
       ((TextView) row.findViewById(R.id.report_source_description)).setText(service.description);
       TextView status = row.findViewById(R.id.report_source_status);
-      status.setText(service.access.toUpperCase());
-      styleStatus(status);
+      status.setText(service.access);
       row.setOnClickListener(view -> open(service));
       container.addView(row);
     }
-  }
-
-  private void styleStatus(TextView view) {
-    GradientDrawable background = new GradientDrawable();
-    background.setCornerRadius(dp(20));
-    background.setColor(Color.parseColor("#E7EEF6"));
-    view.setTextColor(Color.parseColor("#002B5C"));
-    view.setBackground(background);
   }
 
   private void open(Service service) {

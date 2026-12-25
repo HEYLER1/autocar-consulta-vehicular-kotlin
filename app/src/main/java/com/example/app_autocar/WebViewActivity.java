@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -39,13 +38,26 @@ public class WebViewActivity extends AppCompatActivity {
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     setContentView(R.layout.activity_web_view);
+    androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+        .setAppearanceLightStatusBars(IconActions.lightTheme(this));
+    // Edge to edge is mandatory for this target SDK: keep the toolbar below the status bar and the
+    // page above the keyboard.
+    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(
+        findViewById(R.id.web_root),
+        (view, insets) -> {
+          androidx.core.graphics.Insets area =
+              insets.getInsets(
+                  androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                      | androidx.core.view.WindowInsetsCompat.Type.ime());
+          view.setPadding(area.left, area.top, area.right, area.bottom);
+          return insets;
+        });
     int[] actions = {R.id.web_back, R.id.web_refresh, R.id.web_external};
     int[] icons = {R.drawable.ic_back, R.drawable.ic_refresh, R.drawable.ic_external};
     String[] labels = {"Volver", "Actualizar página", "Abrir en navegador"};
     for (int i = 0; i < actions.length; i++) {
       TextView action = findViewById(actions[i]);
       IconActions.apply(action, icons[i], labels[i]);
-      action.getCompoundDrawables()[0].setTint(Color.WHITE);
       action.setPadding(12, 0, 0, 0);
     }
 

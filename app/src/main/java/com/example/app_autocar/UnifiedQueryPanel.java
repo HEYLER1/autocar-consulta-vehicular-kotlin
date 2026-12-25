@@ -91,6 +91,8 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
   private static final int MAX_AUTO_CAPTCHA_ATTEMPTS = 10;
   /** Full page reloads allowed per source before the code is left for manual entry. */
   private static final int MAX_CAPTCHA_RELOADS = 3;
+  /** About 30 s at one read every 800 ms, the same wait as before. */
+  private static final int MAX_RESULT_READS = 38;
   private final java.util.Map<WebView, Integer> generations = new java.util.HashMap<>();
   private final java.util.Map<WebView, Integer> resultAttempts = new java.util.HashMap<>();
   private final java.util.Set<WebView> failed = new java.util.HashSet<>();
@@ -109,10 +111,8 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
   private final java.util.Map<WebView, Button> detailButtons = new java.util.HashMap<>();
   private android.widget.ProgressBar queryProgress;
   private TextView queryProgressText;
-  private TextView resultsAction;
-  private LinearLayout chatResultRows;
-  private TextView chatFindings;
-  private String latestFindings = "Aún no hay resultados confirmados.";
+  private Button resultsAction;
+  private LinearLayout resultRows;
   private final java.util.Map<WebView, LinearLayout> sourceCards = new java.util.HashMap<>();
   private final java.util.Map<WebView, LinearLayout> verificationCards = new java.util.HashMap<>();
   private final java.util.Map<WebView, android.widget.EditText> codes = new java.util.HashMap<>();
@@ -135,13 +135,18 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
   private java.io.File latestPdf;
   private boolean latestPdfShared;
   private int pdfSignature;
-  private boolean hasPdfSignature;
-  private final Runnable updatePdf = () -> savePdf(false);
+  private boolean reportBusy;
+  private final java.util.concurrent.ExecutorService reportWriter =
+      java.util.concurrent.Executors.newSingleThreadExecutor();
+  private final Runnable rebuildReport = this::rebuildReport;
+  private final java.util.Map<WebView, Runnable> pendingReads = new java.util.HashMap<>();
+  private final java.util.Map<WebView, String> lastReads = new java.util.HashMap<>();
+  private final java.util.Map<WebView, Integer> completedPolls = new java.util.HashMap<>();
 
   @SuppressLint("SetJavaScriptEnabled")
   public void start() {
     androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-        .setAppearanceLightStatusBars(true);
+        .setAppearanceLightStatusBars(IconActions.lightTheme(host));
     String plate = PlateUtils.normalize(getIntent().getStringExtra("plate"));
     String[] names = getIntent().getStringArrayExtra("names");
     String[] urls = getIntent().getStringArrayExtra("urls");
@@ -163,82 +168,71 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     ocrUnavailable = false;
     LinearLayout root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
-    root.setBackgroundColor(Color.rgb(244, 247, 249));
+    root.setBackgroundColor(getColor(R.color.background));
     LinearLayout hero = new LinearLayout(this);
     hero.setOrientation(LinearLayout.VERTICAL);
     hero.setPadding(dp(22), dp(12), dp(22), dp(24));
-    hero.setBackgroundColor(Color.rgb(0, 43, 92));
+    hero.setBackgroundColor(getColor(R.color.navy));
     root.addView(hero);
     queryHeader = hero;
     TextView back = new TextView(this);
     back.setText("‹  VOLVER");
-    back.setTextColor(Color.WHITE);
+    back.setTextColor(getColor(R.color.on_navy));
     back.setTextSize(12);
     back.setPadding(0, dp(8), 0, dp(16));
     back.setOnClickListener(v -> finish());
     hero.addView(back);
     TextView title = new TextView(this);
     title.setText("Tu consulta vehicular");
-    title.setTextColor(Color.WHITE);
+    title.setTextColor(getColor(R.color.on_navy));
     title.setTextSize(22);
     title.setTypeface(null, android.graphics.Typeface.BOLD);
     hero.addView(title);
     TextView plateLabel = new TextView(this);
     plateLabel.setText(PlateUtils.display(plate) + "  ·  " + names.length + " fuentes");
-    plateLabel.setTextColor(Color.rgb(255, 214, 0));
+    plateLabel.setTextColor(getColor(R.color.on_navy));
     plateLabel.setTextSize(18);
     plateLabel.setPadding(0, dp(8), 0, 0);
     hero.addView(plateLabel);
     LinearLayout progressStrip = new LinearLayout(this);
     progressStrip.setOrientation(LinearLayout.VERTICAL);
-    progressStrip.setPadding(dp(16), dp(8), dp(16), dp(4));
+    progressStrip.setPadding(dp(18), dp(16), dp(18), dp(16));
     progressStrip.setBackgroundResource(R.drawable.bg_round_card);
     root.addView(progressStrip);
-    TextView cardTitle = new TextView(this);
-    cardTitle.setText(PlateUtils.display(plate) + " · Consulta integrada");
-    cardTitle.setTextColor(Color.rgb(0, 43, 92));
-    cardTitle.setTextSize(17);
-    cardTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-    progressStrip.addView(cardTitle);
     queryProgressText = new TextView(this);
     queryProgressText.setText("0% · Preparando consulta");
-    queryProgressText.setTextSize(13);
-    queryProgressText.setTextColor(Color.rgb(0, 43, 92));
+    queryProgressText.setTextSize(15);
+    queryProgressText.setTextColor(getColor(R.color.text_primary));
     progressStrip.addView(queryProgressText);
     queryProgress =
         new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
     queryProgress.setMax(100);
     queryProgress.setProgressTintList(
-        android.content.res.ColorStateList.valueOf(Color.rgb(0, 43, 92)));
+        android.content.res.ColorStateList.valueOf(getColor(R.color.navy)));
     queryProgress.setProgressBackgroundTintList(
-        android.content.res.ColorStateList.valueOf(Color.rgb(225, 232, 240)));
-    progressStrip.addView(queryProgress, new LinearLayout.LayoutParams(-1, dp(6)));
-    chatResultRows = new LinearLayout(this);
-    chatResultRows.setOrientation(LinearLayout.VERTICAL);
-    progressStrip.addView(chatResultRows);
-    TextView findingsAction = sectionButton("¿Qué tiene este vehículo?", 0, progressStrip);
-    findingsAction.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
-    chatFindings = new TextView(this);
-    chatFindings.setTextSize(14);
-    chatFindings.setTextColor(Color.rgb(30, 49, 70));
-    chatFindings.setPadding(0, 0, 0, dp(12));
-    chatFindings.setTextIsSelectable(true);
-    chatFindings.setVisibility(View.GONE);
-    progressStrip.addView(chatFindings);
-    findingsAction.setOnClickListener(v -> {
-      if (chatFindings.isShown()) chatFindings.setVisibility(View.GONE);
-      else showFindings();
-    });
-    resultsAction = new TextView(this);
-    resultsAction.setText("Ver detalle →");
-    resultsAction.setTextColor(Color.rgb(0, 43, 92));
-    resultsAction.setTextSize(15);
-    resultsAction.setTypeface(null, android.graphics.Typeface.BOLD);
-    resultsAction.setGravity(android.view.Gravity.CENTER_VERTICAL);
-    resultsAction.setMinHeight(dp(48));
-    resultsAction.setBackgroundResource(R.drawable.bg_icon_blue);
-    resultsAction.setPadding(dp(12), 0, dp(12), 0);
-    progressStrip.addView(resultsAction);
+        android.content.res.ColorStateList.valueOf(getColor(R.color.divider)));
+    LinearLayout.LayoutParams barSize = new LinearLayout.LayoutParams(-1, dp(4));
+    barSize.topMargin = dp(10);
+    barSize.bottomMargin = dp(6);
+    progressStrip.addView(queryProgress, barSize);
+    resultRows = new LinearLayout(this);
+    resultRows.setOrientation(LinearLayout.VERTICAL);
+    progressStrip.addView(resultRows);
+    TextView scope = new TextView(this);
+    scope.setText("Lo pendiente o fallido no significa que no haya multas.");
+    scope.setTextSize(12);
+    scope.setTextColor(getColor(R.color.text_secondary));
+    scope.setPadding(0, dp(4), 0, dp(10));
+    progressStrip.addView(scope);
+    com.google.android.material.button.MaterialButton report =
+        new com.google.android.material.button.MaterialButton(this);
+    report.setText("Ver informe");
+    report.setAllCaps(false);
+    report.setInsetTop(0);
+    report.setInsetBottom(0);
+    report.setCornerRadius(dp(16));
+    resultsAction = report;
+    progressStrip.addView(resultsAction, new LinearLayout.LayoutParams(-1, dp(52)));
     resultsAction.setOnClickListener(v -> openResultsPage());
     LinearLayout tabs = new LinearLayout(this);
     tabs.setPadding(dp(4), 0, dp(4), 0);
@@ -248,8 +242,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     verificationTab = sectionButton("Verificación", 1, tabs);
     sourceTab = sectionButton("Fuentes", 2, tabs);
     verificationTab.setVisibility(View.GONE);
-    sourceTab.setTextSize(11);
-    sourceTab.setLayoutParams(new LinearLayout.LayoutParams(dp(76), dp(44)));
+    
     LinearLayout sections = new LinearLayout(this);
     sections.setOrientation(LinearLayout.VERTICAL);
     root.addView(sections, new LinearLayout.LayoutParams(-1, -2));
@@ -265,19 +258,19 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
             + "Los resultados aparecerán aquí. Completa las verificaciones pendientes para"
             + " continuar.");
     resultEmpty.setTextSize(15);
-    resultEmpty.setTextColor(Color.rgb(107, 114, 128));
+    resultEmpty.setTextColor(getColor(R.color.text_secondary));
     resultEmpty.setPadding(dp(10), dp(24), dp(10), dp(24));
     resultsList.addView(resultEmpty);
     generalSummary = new TextView(this);
     generalSummary.setTextSize(15);
-    generalSummary.setTextColor(Color.rgb(26, 26, 46));
+    generalSummary.setTextColor(getColor(R.color.text_primary));
     generalSummary.setLineSpacing(dp(5), 1);
     generalSummary.setTextIsSelectable(true);
     resultsList.addView(generalSummary);
     TextView overallToggle = new TextView(this);
     IconActions.apply(overallToggle, R.drawable.ic_expand, "Ver información completa");
     overallToggle.setTextSize(13);
-    overallToggle.setTextColor(Color.rgb(85, 99, 116));
+    overallToggle.setTextColor(getColor(R.color.text_secondary));
     overallToggle.setMinHeight(dp(48));
     overallToggle.setGravity(android.view.Gravity.CENTER_VERTICAL);
     resultsList.addView(overallToggle);
@@ -299,7 +292,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     LinearLayout list = sourcesList;
     TextView verificationBack = new TextView(this);
     verificationBack.setText("Verificación");
-    verificationBack.setTextColor(Color.rgb(0, 43, 92));
+    verificationBack.setTextColor(getColor(R.color.navy));
     verificationBack.setTextSize(14);
     verificationBack.setGravity(android.view.Gravity.CENTER_VERTICAL);
     verificationBack.setMinHeight(dp(48));
@@ -313,7 +306,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     continueAll.setAllCaps(false);
     continueAll.setCornerRadius(dp(10));
     continueAll.setBackgroundTintList(
-        android.content.res.ColorStateList.valueOf(Color.rgb(0, 43, 92)));
+        android.content.res.ColorStateList.valueOf(getColor(R.color.navy)));
     continueAll.setOnClickListener(
         v -> {
           boolean any = false;
@@ -344,7 +337,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     LinearLayout footer = new LinearLayout(this);
     footer.setOrientation(LinearLayout.VERTICAL);
     footer.setPadding(dp(16), dp(8), dp(16), dp(12));
-    footer.setBackgroundColor(Color.WHITE);
+    footer.setBackgroundColor(getColor(R.color.surface));
     root.addView(footer);
     reportFooter = footer;
     queryHeader.setVisibility(View.GONE);
@@ -352,19 +345,19 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     reportState = new TextView(this);
     reportState.setText("Preparando informe PDF…");
     reportState.setTextSize(12);
-    reportState.setTextColor(Color.rgb(107, 114, 128));
+    reportState.setTextColor(getColor(R.color.text_secondary));
     footer.addView(reportState);
     com.google.android.material.button.MaterialButton pdf =
         new com.google.android.material.button.MaterialButton(this);
     pdf.setText("");
     pdf.setIconResource(R.drawable.ic_share);
-    pdf.setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
+    pdf.setIconTint(android.content.res.ColorStateList.valueOf(getColor(R.color.on_navy)));
     pdf.setContentDescription("Compartir informe PDF");
     pdf.setTooltipText("Compartir informe PDF");
     pdf.setCornerRadius(dp(16));
-    pdf.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(0, 43, 92)));
-    pdf.setTextColor(Color.WHITE);
-    pdf.setOnClickListener(v -> savePdf(true));
+    pdf.setBackgroundTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.navy)));
+    pdf.setTextColor(getColor(R.color.on_navy));
+    pdf.setOnClickListener(v -> sharePdf());
     footer.addView(pdf, new LinearLayout.LayoutParams(-1, dp(56)));
     android.widget.FrameLayout layers = new InlineQueryFrame(this);
     engineHost = new android.widget.FrameLayout(this);
@@ -382,11 +375,13 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               .putExtra("plate", plate)
               .putExtra("selected_portals", priorityNames.toArray(new String[0]));
       priorityEngine = new PriorityQueryEngine(host, engineIntent);
+      priorityEngine.setResultListener(this::onPriorityResult);
       priorityEngine.start();
       engineHost.addView(
           priorityEngine.view(), new android.widget.FrameLayout.LayoutParams(-1, -1));
       priorityEngine.view().setVisibility(View.INVISIBLE);
     }
+    int municipalIndex = 0;
     for (int i = 0; i < urls.length; i++) {
       final String url = urls[i];
       LinearLayout card = new LinearLayout(this);
@@ -394,28 +389,28 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       card.setPadding(dp(12), dp(12), dp(12), dp(8));
       android.graphics.drawable.GradientDrawable bg =
           new android.graphics.drawable.GradientDrawable();
-      bg.setColor(Color.WHITE);
+      bg.setColor(getColor(R.color.surface));
       bg.setCornerRadius(dp(12));
-      bg.setStroke(dp(1), Color.rgb(231, 234, 240));
+      bg.setStroke(dp(1), getColor(R.color.divider));
       card.setBackground(bg);
       LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
       cardParams.bottomMargin = dp(8);
       list.addView(card, cardParams);
       TextView sourceTitle = new TextView(this);
       sourceTitle.setText(names[i]);
-      sourceTitle.setTextColor(Color.rgb(0, 43, 92));
+      sourceTitle.setTextColor(getColor(R.color.navy));
       sourceTitle.setTextSize(14);
       sourceTitle.setTypeface(null, android.graphics.Typeface.BOLD);
       card.addView(sourceTitle);
       TextView status = new TextView(this);
       status.setText("En cola");
-      status.setTextColor(Color.rgb(107, 114, 128));
+      status.setTextColor(getColor(R.color.text_secondary));
       status.setTextSize(13);
       status.setPadding(0, dp(6), 0, dp(6));
       card.addView(status);
       TextView summary = new TextView(this);
       summary.setTextSize(14);
-      summary.setTextColor(Color.rgb(26, 26, 46));
+      summary.setTextColor(getColor(R.color.text_primary));
       summary.setLineSpacing(dp(4), 1);
       summary.setPadding(0, dp(12), 0, dp(12));
       summary.setMaxLines(6);
@@ -434,18 +429,16 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               String label = status.getText().toString();
               status.setTextColor(
                   label.startsWith("Información recibida")
-                      ? Color.rgb(19, 115, 51)
+                      ? getColor(R.color.success)
                       : label.startsWith("No ")
                               || label.startsWith("Error")
                               || label.startsWith("Acceso")
-                          ? Color.rgb(179, 38, 30)
+                          ? getColor(R.color.danger)
                           : label.contains("Verificación")
                                   || label.contains("Código")
                                   || label.contains("Mensaje")
-                              ? Color.rgb(138, 86, 0)
-                              : Color.rgb(52, 94, 134));
-              handler.removeCallbacks(updatePdf);
-              handler.postDelayed(updatePdf, 1500);
+                              ? getColor(R.color.warning)
+                              : getColor(R.color.text_secondary));
               updateCounts();
             }
 
@@ -457,7 +450,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       TextView toggle = new TextView(this);
       IconActions.apply(toggle, R.drawable.ic_external, "Mostrar fuente oficial");
       toggle.setTextSize(12);
-      toggle.setTextColor(Color.rgb(85, 99, 116));
+      toggle.setTextColor(getColor(R.color.text_secondary));
       toggle.setMinHeight(dp(48));
       toggle.setGravity(android.view.Gravity.CENTER_VERTICAL);
       card.addView(toggle);
@@ -468,7 +461,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       verificationCard.setPadding(dp(4), dp(4), dp(4), dp(4));
       android.graphics.drawable.GradientDrawable verifyBg =
           new android.graphics.drawable.GradientDrawable();
-      verifyBg.setColor(Color.WHITE);
+      verifyBg.setColor(getColor(R.color.surface));
       verifyBg.setCornerRadius(0);
       verificationCard.setBackground(verifyBg);
       LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-1, -2);
@@ -478,7 +471,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       verifyTitle.setText(names[i]);
       verifyTitle.setTextSize(13);
       verifyTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-      verifyTitle.setTextColor(Color.rgb(0, 43, 92));
+      verifyTitle.setTextColor(getColor(R.color.navy));
       verificationCard.addView(verifyTitle);
       verificationCard.addView(verification);
       verificationCard.setVisibility(View.GONE);
@@ -505,7 +498,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
           new com.google.android.material.button.MaterialButton(this);
       detailButton.setText("");
       detailButton.setIconResource(R.drawable.ic_expand);
-      detailButton.setIconTint(android.content.res.ColorStateList.valueOf(Color.rgb(0, 43, 92)));
+      detailButton.setIconTint(android.content.res.ColorStateList.valueOf(getColor(R.color.navy)));
       detailButton.setBackgroundTintList(
           android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
       detailButton.setContentDescription("Ver detalle completo");
@@ -529,7 +522,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       TextView external = new TextView(this);
       IconActions.apply(
           external, R.drawable.ic_external, "Abrir la fuente oficial en el navegador");
-      external.setTextColor(Color.rgb(0, 43, 92));
+      external.setTextColor(getColor(R.color.navy));
       external.setTextSize(13);
       external.setPadding(0, dp(12), 0, dp(8));
       external.setVisibility(View.GONE);
@@ -569,7 +562,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       if (priority >= 0) {
         priorityIndices.put(web, priority);
         web.setVisibility(View.VISIBLE);
-        handler.postDelayed(() -> pollPriority(web, status, name), 500);
+        schedulePriorityPoll(web, status, name, 500);
         continue;
       }
       web.setWebViewClient(
@@ -582,7 +575,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               int generation = generations.getOrDefault(view, 0) + 1;
               generations.put(view, generation);
               attempts.put(view, 0);
-              handler.postDelayed(() -> pollForm(view, url, plate, status, name, generation), 3500);
+              handler.postDelayed(() -> pollForm(view, url, plate, status, name, generation), 2000);
             }
 
             @Override
@@ -590,7 +583,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               if (!sameHost(url, loadedUrl)) return;
               if (failed.contains(view)) return;
               if (submitted.contains(view)) {
-                handler.postDelayed(() -> readResult(view, status, name), 1800);
+                scheduleRead(view, status, name, 1200);
                 return;
               }
               if (url.contains("sat.gob.pe/VirtualSAT"))
@@ -604,7 +597,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               attempts.put(view, 0);
               int generation = generations.getOrDefault(view, 0) + 1;
               generations.put(view, generation);
-              handler.postDelayed(() -> pollForm(view, url, plate, status, name, generation), 2500);
+              handler.postDelayed(() -> pollForm(view, url, plate, status, name, generation), 1200);
             }
 
             @Override
@@ -628,8 +621,16 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
             public void onReceivedSslError(
                 WebView v, android.webkit.SslErrorHandler h, android.net.http.SslError e) {
               h.cancel();
-              failed.add(v);
-              status.setText("No disponible · conexión segura rechazada");
+              String failingUrl = e != null ? e.getUrl() : null;
+              String currentUrl = v.getUrl();
+              if (failingUrl == null
+                  || currentUrl == null
+                  || currentUrl.equals("about:blank")
+                  || failingUrl.equals(url)
+                  || failingUrl.equals(currentUrl)) {
+                failed.add(v);
+                status.setText("No disponible · conexión segura rechazada");
+              }
             }
 
             @Override
@@ -687,11 +688,19 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
                       status.setText("No disponible · el portal no terminó de cargar");
                     }
                   },
-                  60000);
+                  25000);
             },
-            i * 1800L);
+            250L * municipalIndex++);
     }
-    handler.postDelayed(updatePdf, 1500);
+  }
+
+  /** At most one pending read per source; a newer request replaces the previous one. */
+  private void scheduleRead(WebView web, TextView status, String name, long delay) {
+    Runnable previous = pendingReads.get(web);
+    if (previous != null) handler.removeCallbacks(previous);
+    Runnable next = () -> readResult(web, status, name);
+    pendingReads.put(web, next);
+    handler.postDelayed(next, delay);
   }
 
   private boolean sameHost(String expected, String actual) {
@@ -710,7 +719,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     attempts.put(web, count);
     fillAndConsult(web, plate, status, name);
     if (count < 30)
-      handler.postDelayed(() -> pollForm(web, url, plate, status, name, generation), 2000);
+      handler.postDelayed(() -> pollForm(web, url, plate, status, name, generation), 1500);
   }
 
   private void fillAndConsult(WebView web, String plate, TextView status, String name) {
@@ -738,7 +747,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
           } else if ("\"sent\"".equals(result)) {
             submitted.add(web);
             status.setText("Consultando…");
-            handler.postDelayed(() -> readResult(web, status, name), 5000);
+            scheduleRead(web, status, name, 2500);
           } else if ("\"manual\"".equals(result))
             status.setText(name + " · Placa rellenada; completa el formulario");
           else {
@@ -846,8 +855,8 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
                 new com.google.android.material.button.MaterialButton(this);
             send.setText("Continuar consulta");
             send.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(Color.rgb(0, 43, 92)));
-            send.setTextColor(Color.WHITE);
+                android.content.res.ColorStateList.valueOf(getColor(R.color.navy)));
+            send.setTextColor(getColor(R.color.on_navy));
             send.setCornerRadius(dp(14));
             panel.addView(send);
             send.setVisibility(View.GONE);
@@ -893,7 +902,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
                           verificationCards.get(web).setVisibility(View.GONE);
                           updateCounts();
                           status.setText("Validando código…");
-                          handler.postDelayed(() -> readResult(web, status, name), 5000);
+                          scheduleRead(web, status, name, 5000);
                         } else if ("\"stale\"".equals(result)) {
                           panel.removeAllViews();
                           codeButtons.remove(web);
@@ -1058,9 +1067,9 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
                     ? "#gvDeudas,table.table,table.dataTable"
                     : adapter.results)
             + ");nodes=Array.from(nodes).filter(function(n){return"
-            + " n.getClientRects().length&&!n.querySelector('input:not([type=hidden])')&&(n.tagName!=='TABLE'||/LIBRE"
+            + " n.getClientRects().length&&(n.tagName==='TABLE'||!n.querySelector('input[type=text],input:not([type])'))&&(n.tagName!=='TABLE'||/LIBRE"
             + " DE INFRACCIONES|sin"
-            + " registros|no.*papeletas/i.test(n.innerText)||Array.from(n.querySelectorAll('tbody"
+            + " registros|no.*papeletas|no registra|no se encontraron|sin deuda|no presenta/i.test(n.innerText)||Array.from(n.querySelectorAll('tbody"
             + " tr, tr')).some(function(r){return"
             + " r.querySelector('td')&&!r.closest('thead');}));});var"
             + " text=Array.from(nodes).map(function(n){return n.innerText}).join('\\n"
@@ -1130,7 +1139,14 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
             }
             String text = data.optString("text").trim();
             TextView summary = summaries.get(web);
-            if (!text.isEmpty()) {
+            if (!text.isEmpty()
+                && !text.equals(lastReads.put(web, text))
+                && resultAttempts.getOrDefault(web, 0) < MAX_RESULT_READS) {
+              // Accept only text that stays the same in two reads: tables still being filled in by
+              // the portal must not be reported as the final answer.
+              resultAttempts.put(web, resultAttempts.getOrDefault(web, 0) + 1);
+              scheduleRead(web, status, name, 400);
+            } else if (!text.isEmpty()) {
               rawDetails.put(
                   web,
                   text.replace("\t", " | ")
@@ -1167,12 +1183,12 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
               verificationCards.get(web).setVisibility(View.GONE);
               status.setText("Información recibida · verifica el detalle completo");
               updateCounts();
-            } else if (resultAttempts.getOrDefault(web, 0) < 20
+            } else if (resultAttempts.getOrDefault(web, 0) < MAX_RESULT_READS
                 && submitted.contains(web)
                 && !failed.contains(web)) {
               resultAttempts.put(web, resultAttempts.getOrDefault(web, 0) + 1);
               status.setText("Esperando respuesta del portal…");
-              handler.postDelayed(() -> readResult(web, status, name), 2000);
+              scheduleRead(web, status, name, 800);
             } else {
               failed.add(web);
               status.setText("No disponible · el portal no entregó una respuesta verificable");
@@ -1194,15 +1210,38 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
                 : host.equals("portal.mtc.gob.pe") || host.equals("rec.mtc.gob.pe") ? 3 : -1;
   }
 
+  private void schedulePriorityPoll(WebView web, TextView status, String name, long delay) {
+    Runnable previous = pendingReads.get(web);
+    if (previous != null) handler.removeCallbacks(previous);
+    Runnable next = () -> pollPriority(web, status, name);
+    pendingReads.put(web, next);
+    handler.postDelayed(next, delay);
+  }
+
+  /** The engine reported a change: show it now instead of on the next poll. */
+  private void onPriorityResult(int index) {
+    if (isFinishing() || isDestroyed()) return;
+    for (java.util.Map.Entry<WebView, Integer> entry : priorityIndices.entrySet()) {
+      if (entry.getValue() != index) continue;
+      int position = portals.indexOf(entry.getKey());
+      if (position >= 0 && position < reportStatuses.size())
+        schedulePriorityPoll(
+            entry.getKey(), reportStatuses.get(position), sourceNames[position], 0);
+      return;
+    }
+  }
+
   private void pollPriority(WebView web, TextView status, String name) {
     if (isFinishing() || isDestroyed() || priorityEngine == null) return;
     int index = priorityIndices.get(web);
     String message = priorityEngine.summary(index);
+    // Record the error before the text: changing the text recalculates the progress.
+    boolean errorChanged =
+        priorityEngine.error(index) ? failed.add(web) : failed.remove(web);
     if (!priorityEngine.complete(index)
         && message != null
         && !message.equals(status.getText().toString())) status.setText(message);
-    if (priorityEngine.error(index)) failed.add(web);
-    else failed.remove(web);
+    else if (errorChanged) updateCounts();
     if (priorityEngine.complete(index)) {
       String detail = priorityEngine.detail(index);
       String summary = priorityEngine.summary(index);
@@ -1224,16 +1263,16 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
             && priorityEngine.officialImage() != null
             && officialImages.get(web) != priorityEngine.officialImage()) {
           officialImages.put(web, priorityEngine.officialImage());
-          hasPdfSignature = false;
-          handler.removeCallbacks(updatePdf);
-          handler.postDelayed(updatePdf, 1500);
         }
         String label = "Información recibida · " + (summary == null ? name : summary);
         if (!label.equals(status.getText().toString())) status.setText(label);
       }
       verificationCards.get(web).setVisibility(View.GONE);
       updateCounts();
-      handler.postDelayed(() -> pollPriority(web, status, name), 2500);
+      // SUNARP may deliver its document image after the data; the rest are already final.
+      int polls = completedPolls.merge(web, 1, Integer::sum);
+      if (index == 0 ? !officialImages.containsKey(web) && polls < 60 : polls < 3)
+        schedulePriorityPoll(web, status, name, 2500);
       return;
     }
     android.graphics.Bitmap captcha = priorityEngine.captcha(index);
@@ -1307,7 +1346,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
       focusVerification();
       updateCounts();
     }
-    handler.postDelayed(() -> pollPriority(web, status, name), 750);
+    schedulePriorityPoll(web, status, name, 750);
   }
 
   private void readSunarp(WebView web, TextView status, String name) {
@@ -1423,10 +1462,10 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
   private TextView sectionButton(String text, int section, LinearLayout tabs) {
     TextView link = new TextView(this);
     link.setText(text);
-    link.setTextSize(12);
-    link.setTextColor(Color.rgb(85, 99, 116));
+    link.setTextSize(14);
+    link.setTextColor(getColor(R.color.text_secondary));
     link.setGravity(android.view.Gravity.CENTER_VERTICAL);
-    link.setPadding(dp(4), 0, dp(4), 0);
+    link.setPadding(dp(18), 0, dp(18), 0);
     tabs.addView(link, new LinearLayout.LayoutParams(0, dp(48), 1));
     link.setOnClickListener(v -> showSection(selectedSection == section ? -1 : section));
     return link;
@@ -1451,8 +1490,9 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     if (queryTabs != null) queryTabs.setVisibility(View.VISIBLE);
     if (reportFooter != null) reportFooter.setVisibility(section == 0 ? View.VISIBLE : View.GONE);
     resultTab.setVisibility(View.GONE);
-    resultTab.setTextColor(Color.rgb(85, 99, 116));
-    verificationTab.setTextColor(Color.rgb(85, 99, 116));
+    sourceTab.setText(section == 2 ? "Ocultar fuentes" : "Ver fuentes");
+    resultTab.setTextColor(getColor(R.color.text_secondary));
+    verificationTab.setTextColor(getColor(R.color.text_secondary));
   }
 
   private void focusVerification() {
@@ -1503,31 +1543,11 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     resultTab.setText("Ver resultados");
     verificationTab.setText(pending == 1 ? "Ingresar código" : "Ingresar códigos (" + pending + ")");
     verificationTab.setVisibility(pending > 0 ? View.VISIBLE : View.GONE);
-    sourceTab.setText("Fuentes");
-    java.util.ArrayList<GeneralVehicleReport.Entry> entries = new java.util.ArrayList<>();
-    for (int i = 0; i < portals.size(); i++) {
-      WebView web = portals.get(i);
-      String brief = summaries.get(web) == null ? "" : summaries.get(web).getText().toString();
-      entries.add(
-          new GeneralVehicleReport.Entry(
-              sourceNames[i],
-              sourceUrls[i],
-              reportStatuses.get(i).getText().toString(),
-              brief,
-              rawDetails.getOrDefault(web, brief)));
-    }
-    if (generalSummary != null) {
-      String text = GeneralVehicleReport.summary(queryPlate, entries);
-      if (!text.equals(generalSummary.getText().toString())) generalSummary.setText(text);
-    }
-    updateChatResultRows(entries);
-    latestFindings = GeneralVehicleReport.findings(entries);
-    if (chatFindings.getVisibility() == View.VISIBLE
-        && !latestFindings.contentEquals(chatFindings.getText())) chatFindings.setText(latestFindings);
-    if (generalDetail != null) {
-      String text = GeneralVehicleReport.detail(queryPlate, entries);
-      if (!text.equals(generalDetail.getText().toString())) generalDetail.setText(text);
-    }
+    sourceTab.setText(selectedSection == 2 ? "Ocultar fuentes" : "Ver fuentes");
+    updateResultRows();
+    // The full text is comparatively expensive: build it once per burst of changes.
+    handler.removeCallbacks(rebuildReport);
+    handler.postDelayed(rebuildReport, 200);
     if (resultEmpty != null && results == 0) {
       resultEmpty.setVisibility(View.VISIBLE);
       resultEmpty.setText(
@@ -1550,6 +1570,30 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
     }
   }
 
+  private java.util.ArrayList<GeneralVehicleReport.Entry> reportEntries() {
+    java.util.ArrayList<GeneralVehicleReport.Entry> entries = new java.util.ArrayList<>();
+    for (int i = 0; i < portals.size(); i++) {
+      WebView web = portals.get(i);
+      String brief = summaries.get(web) == null ? "" : summaries.get(web).getText().toString();
+      entries.add(
+          new GeneralVehicleReport.Entry(
+              sourceNames[i],
+              sourceUrls[i],
+              reportStatuses.get(i).getText().toString(),
+              brief,
+              rawDetails.getOrDefault(web, brief)));
+    }
+    return entries;
+  }
+
+  private void rebuildReport() {
+    java.util.ArrayList<GeneralVehicleReport.Entry> entries = reportEntries();
+    String summary = GeneralVehicleReport.summary(queryPlate, entries);
+    if (!summary.contentEquals(generalSummary.getText())) generalSummary.setText(summary);
+    String detail = GeneralVehicleReport.detail(queryPlate, entries);
+    if (!detail.contentEquals(generalDetail.getText())) generalDetail.setText(detail);
+  }
+
   private void showInteractiveVerification(WebView web, String name) {
     LinearLayout panel = verificationPanels.get(web);
     if (panel == null || panel.getChildCount() > 0) return;
@@ -1558,7 +1602,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
         "Esta fuente usa una verificación interactiva. Complétala en el recuadro oficial; no se"
             + " resuelve automáticamente.");
     hint.setTextSize(13);
-    hint.setTextColor(Color.rgb(107, 114, 128));
+    hint.setTextColor(getColor(R.color.text_secondary));
     hint.setPadding(0, dp(8), 0, dp(10));
     panel.addView(hint);
     ((android.view.ViewGroup) web.getParent()).removeView(web);
@@ -1600,132 +1644,186 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
             verificationCards.get(web).setVisibility(View.GONE);
             status.setText("Consultando…");
             updateCounts();
-            handler.postDelayed(() -> readResult(web, status, name), 5000);
+            scheduleRead(web, status, name, 5000);
           } else status.setText("Completa la verificación en el recuadro oficial");
         });
   }
 
-  void showFindings() {
-    chatFindings.setText(latestFindings);
-    chatFindings.setVisibility(View.VISIBLE);
-    chatFindings.post(() -> chatFindings.requestRectangleOnScreen(
-        new android.graphics.Rect(0, 0, chatFindings.getWidth(), dp(48)), false));
-  }
-
-  private void updateChatResultRows(java.util.List<GeneralVehicleReport.Entry> entries) {
-    if (chatResultRows == null) return;
-    // Keep the card compact; the full list remains in the detail and PDF.
-    int limit = Math.min(entries.size(), 4);
-    for (int i = 0; i < limit; i++) {
-      TextView row;
-      if (i < chatResultRows.getChildCount()) {
-        row = (TextView) chatResultRows.getChildAt(i);
-      } else {
-        row = new TextView(this);
-        row.setTextSize(13);
-        row.setTextColor(Color.rgb(30, 49, 70));
-        row.setPadding(0, dp(6), 0, dp(6));
-        row.setMaxLines(2);
-        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        chatResultRows.addView(row);
-      }
-      GeneralVehicleReport.Entry entry = entries.get(i);
-      String value = entry.status;
-      if (value.startsWith("Información recibida") && !entry.summary.isBlank()) {
-        value = entry.summary;
-      }
-      String text = entry.name + "  ·  " + value;
-      if (!text.contentEquals(row.getText())) row.setText(text);
+  /** One line per source: a colored dot for its state, its name and what it answered. */
+  private void updateResultRows() {
+    if (resultRows == null) return;
+    for (int i = 0; i < portals.size() && i < reportStatuses.size(); i++) {
+      WebView web = portals.get(i);
+      String status = reportStatuses.get(i).getText().toString();
+      String brief = summaries.get(web) == null ? "" : summaries.get(web).getText().toString();
+      boolean received = !brief.isBlank();
+      LinearLayout card = verificationCards.get(web);
+      boolean pending = card != null && card.getVisibility() == View.VISIBLE;
+      int color =
+          failed.contains(web)
+              ? R.color.danger
+              : received ? R.color.navy : pending ? R.color.warning : R.color.dot_idle;
+      if (i >= resultRows.getChildCount()) addResultRow(sourceNames[i]);
+      android.view.ViewGroup row = (android.view.ViewGroup) resultRows.getChildAt(i);
+      row.getChildAt(0)
+          .setBackgroundTintList(android.content.res.ColorStateList.valueOf(getColor(color)));
+      TextView value = (TextView) ((android.view.ViewGroup) row.getChildAt(1)).getChildAt(1);
+      String text = received ? brief : status;
+      if (!text.contentEquals(value.getText())) value.setText(text);
     }
   }
 
-  private void savePdf(boolean share) {
-    if (isFinishing() || isDestroyed()) return;
+  private void addResultRow(String name) {
+    LinearLayout row = new LinearLayout(this);
+    row.setPadding(0, dp(10), 0, dp(10));
+    View dot = new View(this);
+    dot.setBackgroundResource(R.drawable.dot);
+    LinearLayout.LayoutParams dotSize = new LinearLayout.LayoutParams(dp(8), dp(8));
+    dotSize.topMargin = dp(6);
+    dotSize.setMarginEnd(dp(12));
+    row.addView(dot, dotSize);
+    LinearLayout texts = new LinearLayout(this);
+    texts.setOrientation(LinearLayout.VERTICAL);
+    row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+    TextView title = new TextView(this);
+    title.setText(name);
+    title.setTextSize(13);
+    title.setTextColor(getColor(R.color.text_secondary));
+    texts.addView(title);
+    TextView value = new TextView(this);
+    value.setTextSize(15);
+    value.setTextColor(getColor(R.color.text_primary));
+    value.setMaxLines(2);
+    value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    texts.addView(value);
+    // Long answers stay compact until the row is tapped.
+    row.setOnClickListener(v -> value.setMaxLines(value.getMaxLines() == 2 ? 100 : 2));
+    resultRows.addView(row);
+  }
+
+  private interface ReportReady {
+    void run(java.io.File pdf) throws Exception;
+  }
+
+  /** Writes the PDF off the main thread, and only when someone is going to use it. */
+  private void preparePdf(boolean shared, ReportReady ready) {
+    if (isFinishing() || isDestroyed() || reportBusy) return;
     ArrayList<FinesPdfReport.Source> snapshot = new ArrayList<>();
     int count = 0, signature = 1;
     for (int i = 0; i < reportStatuses.size(); i++) {
-      String detail =
-          rawDetails.getOrDefault(portals.get(i), reportDetails.get(i).getText().toString());
+      WebView web = portals.get(i);
+      String detail = rawDetails.getOrDefault(web, reportDetails.get(i).getText().toString());
+      String status = reportStatuses.get(i).getText().toString();
+      android.graphics.Bitmap image = officialImages.get(web);
       if (!detail.trim().isEmpty()) count++;
       snapshot.add(
           new FinesPdfReport.Source(
               sourceNames[i],
               sourceUrls[i],
-              reportStatuses.get(i).getText().toString(),
+              status,
               detail,
-              officialImages.get(portals.get(i)),
-              summaries.get(portals.get(i)).getText().toString()));
+              image,
+              summaries.get(web).getText().toString()));
       signature =
-          31 * signature
-              + java.util.Objects.hash(
-                  sourceNames[i], reportStatuses.get(i).getText().toString(), detail);
+          31 * signature + java.util.Objects.hash(sourceNames[i], status, detail, image != null);
     }
-    if (!share
-        && hasPdfSignature
-        && signature == pdfSignature
-        && latestPdf != null
-        && latestPdf.isFile()) return;
-    try {
-      java.io.File previous = latestPdf;
-      boolean preserve = latestPdfShared;
-      latestPdf = FinesPdfReport.write(this, queryPlate, snapshot);
-      pdfSignature = signature;
-      hasPdfSignature = true;
-      if (previous != null && !preserve) previous.delete();
-      latestPdfShared = share;
-      reportState.setText(
-          "PDF actualizado · "
-              + count
-              + " / "
-              + sourceNames.length
-              + " fuentes con datos"
-              + (count < sourceNames.length ? " · Parcial" : ""));
-      if (share) {
-        android.net.Uri uri =
-            androidx.core.content.FileProvider.getUriForFile(
-                this, getPackageName() + ".reports", latestPdf);
-        android.content.Intent intent =
-            new android.content.Intent(android.content.Intent.ACTION_SEND)
-                .setType("application/pdf")
-                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setClipData(android.content.ClipData.newRawUri("Informe AUTOCAR", uri));
-        startActivity(android.content.Intent.createChooser(intent, "Guardar o compartir informe"));
-      }
-    } catch (java.io.IOException | IllegalArgumentException error) {
-      reportState.setText("No se pudo generar el PDF. Vuelve a intentarlo.");
-    }
+    int received = count;
+    int newSignature = signature;
+    java.io.File current = latestPdf;
+    boolean reuse = current != null && newSignature == pdfSignature && current.isFile();
+    reportBusy = true;
+    resultsAction.setEnabled(false);
+    resultsAction.setText("Preparando informe…");
+    reportWriter.execute(
+        () -> {
+          java.io.File written = null;
+          try {
+            written = reuse ? current : FinesPdfReport.write(host, queryPlate, snapshot);
+          } catch (java.io.IOException | RuntimeException error) {
+            // Also covers an official image recycled because the query was closed meanwhile.
+            android.util.Log.w("AutocarReport", "No se pudo generar el PDF", error);
+          }
+          java.io.File pdf = written;
+          runOnUiThread(
+              () -> {
+                if (isFinishing() || isDestroyed()) return;
+                reportBusy = false;
+                resultsAction.setEnabled(true);
+                resultsAction.setText("Ver informe");
+                if (pdf != null) {
+                  if (current != null && !reuse && !latestPdfShared) current.delete();
+                  latestPdfShared = shared || (reuse && latestPdfShared);
+                  latestPdf = pdf;
+                  pdfSignature = newSignature;
+                  reportState.setText(
+                      "PDF actualizado · "
+                          + received
+                          + " / "
+                          + sourceNames.length
+                          + " fuentes con datos"
+                          + (received < sourceNames.length ? " · Parcial" : ""));
+                } else reportState.setText("No se pudo generar el PDF. Vuelve a intentarlo.");
+                try {
+                  ready.run(pdf);
+                } catch (Exception error) {
+                  android.widget.Toast.makeText(
+                          host,
+                          "No se pudo abrir el informe. Reintenta.",
+                          android.widget.Toast.LENGTH_SHORT)
+                      .show();
+                }
+              });
+        });
+  }
+
+  private void sharePdf() {
+    preparePdf(
+        true,
+        pdf -> {
+          if (pdf == null) return;
+          android.net.Uri uri =
+              androidx.core.content.FileProvider.getUriForFile(
+                  this, getPackageName() + ".reports", pdf);
+          android.content.Intent intent =
+              new android.content.Intent(android.content.Intent.ACTION_SEND)
+                  .setType("application/pdf")
+                  .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                  .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+          intent.setClipData(android.content.ClipData.newRawUri("Informe AUTOCAR", uri));
+          startActivity(
+              android.content.Intent.createChooser(intent, "Guardar o compartir informe"));
+        });
   }
 
   private void openResultsPage() {
     if (isDestroyed()) return;
-    updateCounts();
-    savePdf(false);
-    try {
-      java.io.File folder = new java.io.File(getCacheDir(), "reports");
-      if (!folder.exists() && !folder.mkdirs()) throw new java.io.IOException();
-      java.io.File snapshot =
-          new java.io.File(folder, "general_" + java.util.UUID.randomUUID() + ".json");
-      org.json.JSONObject data =
-          new org.json.JSONObject()
-              .put("plate", queryPlate)
-              .put("summary", generalSummary.getText().toString())
-              .put("detail", generalDetail.getText().toString())
-              .put("progress", queryProgressText.getText().toString())
-              .put("pdf", latestPdf == null ? "" : latestPdf.getName())
-              .put("created", System.currentTimeMillis());
-      try (java.io.FileOutputStream out = new java.io.FileOutputStream(snapshot)) {
-        out.write(data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-      }
-      latestPdfShared = true;
-      host.startActivity(
-          new android.content.Intent(host, GeneralReportActivity.class)
-              .putExtra("snapshot", snapshot.getName()));
-    } catch (Exception e) {
-      android.widget.Toast.makeText(
-              host, "No se pudo abrir el informe. Reintenta.", android.widget.Toast.LENGTH_SHORT)
-          .show();
-    }
+    // The report is a snapshot of this moment, including the PDF written next.
+    rebuildReport();
+    String summary = generalSummary.getText().toString();
+    String detail = generalDetail.getText().toString();
+    String progress = queryProgressText.getText().toString();
+    preparePdf(
+        true,
+        pdf -> {
+          java.io.File folder = new java.io.File(getCacheDir(), "reports");
+          if (!folder.exists() && !folder.mkdirs()) throw new java.io.IOException();
+          java.io.File snapshot =
+              new java.io.File(folder, "general_" + java.util.UUID.randomUUID() + ".json");
+          org.json.JSONObject data =
+              new org.json.JSONObject()
+                  .put("plate", queryPlate)
+                  .put("summary", summary)
+                  .put("detail", detail)
+                  .put("progress", progress)
+                  .put("pdf", pdf == null ? "" : pdf.getName())
+                  .put("created", System.currentTimeMillis());
+          try (java.io.FileOutputStream out = new java.io.FileOutputStream(snapshot)) {
+            out.write(data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          }
+          host.startActivity(
+              new android.content.Intent(host, GeneralReportActivity.class)
+                  .putExtra("snapshot", snapshot.getName()));
+        });
   }
 
   /** Hidden WebViews need a viewport, but must never determine Home's visible height. */
@@ -1758,6 +1856,7 @@ public class UnifiedQueryPanel extends android.view.ContextThemeWrapper {
   public void dispose() {
     disposed = true;
     handler.removeCallbacksAndMessages(null);
+    reportWriter.shutdown();
     for (WebView w : portals)
       if (!priorityIndices.containsKey(w)) {
         w.stopLoading();

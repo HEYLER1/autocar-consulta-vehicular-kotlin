@@ -10,3 +10,11 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# ONNX Runtime crea y lee estas clases desde código nativo (JNI).
+-keep class ai.onnxruntime.** { *; }
+
+# Los portales llaman a estos métodos por nombre desde JavaScript.
+-keepclassmembers class com.example.app_autocar.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

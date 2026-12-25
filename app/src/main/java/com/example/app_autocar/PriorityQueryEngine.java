@@ -53,6 +53,8 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
   private View rootView;
   private boolean disposed;
   private final boolean[] errors = new boolean[4];
+  private java.util.function.IntConsumer resultListener = index -> {};
+  private com.google.mlkit.vision.text.TextRecognizer recognizer;
 
   public PriorityQueryEngine(AppCompatActivity host, android.content.Intent intent) {
     super(host, host.getTheme());
@@ -85,6 +87,18 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
 
   private void finish() {
     host.finish();
+  }
+
+  /** Notifies each status change so the panel does not have to wait for its next poll. */
+  public void setResultListener(java.util.function.IntConsumer listener) {
+    resultListener = listener;
+  }
+
+  /** One recognizer per query: creating a client for every page capture is expensive. */
+  private com.google.mlkit.vision.text.TextRecognizer recognizer() {
+    if (recognizer == null)
+      recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+    return recognizer;
   }
 
   public WebView portal(int index) {
@@ -252,6 +266,15 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     Portal portal = PORTALS[index];
     TextView tab = findViewById(portal.tabId);
     tab.setOnClickListener(view -> selectPortal(index));
+    if (!enabled[index]) {
+      // A deselected source must not pay for a browser it will never use.
+      webViews.add(null);
+      loaded[index] = true;
+      resultComplete[index] = true;
+      tab.setVisibility(View.GONE);
+      findViewById(portal.resultId).setVisibility(View.GONE);
+      return;
+    }
 
     WebView webView = new WebView(this);
     webView.setLayoutParams(
@@ -322,6 +345,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
             if (index >= 2 && index <= 3) {
               handler.postDelayed(() -> captureCaptcha(index), 1200);
               handler.postDelayed(() -> captureCaptcha(index), 3200);
+              handler.postDelayed(() -> captureCaptcha(index), 5500);
               if (index == 1) {
                 String watch =
                     "(function(){if(window.__autocarCaptchaWatch)return;window.__autocarCaptchaWatch=true;var"
@@ -351,14 +375,6 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
         });
     webViews.add(webView);
     container.addView(webView);
-    if (!enabled[index]) {
-      loaded[index] = true;
-      resultComplete[index] = true;
-      tab.setVisibility(View.GONE);
-      findViewById(portal.resultId).setVisibility(View.GONE);
-      webView.setVisibility(View.INVISIBLE);
-      return;
-    }
     if (isPlacApiPortal(index)) {
       setResult(index, "Consultando por API…", false);
       webView.loadData(
@@ -377,6 +393,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     if (!enabled[index]) return;
     selectedIndex = index;
     for (int i = 0; i < webViews.size(); i++) {
+      if (webViews.get(i) == null) continue;
       webViews.get(i).setVisibility(i == index ? View.VISIBLE : View.INVISIBLE);
       TextView tab = findViewById(PORTALS[i].tabId);
       styleTab(tab, i == index, tab.getText().toString().endsWith("!"));
@@ -415,9 +432,10 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
   private void injectPlate(WebView webView, int index) {
     if (plate.isEmpty()) return;
     String safePlate = plate.replace("\\", "\\\\").replace("'", "\\'");
+    String safePlateUpper = safePlate.toUpperCase(Locale.ROOT);
     String selector = PORTALS[index].inputSelector == null ? "" : PORTALS[index].inputSelector;
     String script =
-        "(function(){if(window.__autocarPrepared)return;window.__autocarPrepared=true;if(!window.__autocarNetworkHook){window.__autocarNetworkHook=true;var"
+        "(function(){if(!window.__autocarNetworkHook){window.__autocarNetworkHook=true;var"
             + " ox=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__autocarUrl=u||'';return"
             + " ox.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){var"
             + " u=this.__autocarUrl||'';if(u.indexOf('getDatosVehiculo')>=0||u.indexOf('/certificados/placa/')>=0){try{AutocarResults.reportApi(u+'\\n"
@@ -425,9 +443,15 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
             + " of=window.fetch;if(of)window.fetch=function(){var a=arguments;return"
             + " of.apply(this,a).then(function(r){var"
             + " u=(a[0]&&a[0].url)||a[0]||'';if(String(u).indexOf('getDatosVehiculo')>=0||String(u).indexOf('/certificados/placa/')>=0)r.clone().text().then(function(t){AutocarResults.reportApi(String(u)+'\\n"
-            + "'+t);});return r;});};}var fillAttempts=0;var"
-            + " fillTimer=setInterval(function(){fillAttempts++;var"
-            + " inputs=document.querySelectorAll('input'),found=false;var preferred='"
+            + "'+t);});return r;});};}if(window.__autocarFillStarted)return;window.__autocarFillStarted=true;var fillAttempts=0;var"
+            + " fillTimer=setInterval(function(){fillAttempts++;"
+            // 1) Elegir el tipo de búsqueda "Placa" ANTES de escribir: su onchange limpia el campo.
+            //    Solo si aún no está elegido, para no disparar el handler en cada intento.
+            + "Array.from(document.querySelectorAll('select')).forEach(function(s){var"
+            + " target=null;Array.from(s.options||[]).forEach(function(o){if(!target&&/placa|patente/i.test(o.text||o.label||''))target=o;});if(target&&s.value!==target.value){s.value=target.value;s.dispatchEvent(new"
+            + " Event('change',{bubbles:true}));}});"
+            // 2) Escribir la placa y comprobar que el valor permanezca (si el portal lo limpia, reintentar).
+            + "var inputs=document.querySelectorAll('input'),found=false;var preferred='"
             + selector
             + "'?document.querySelector('"
             + selector
@@ -441,8 +465,9 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
             + safePlate
             + "';e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new"
             + " Event('change',{bubbles:true}));e.dispatchEvent(new"
-            + " Event('blur',{bubbles:true}));found=true;break;}}"
-            + "Array.from(document.querySelectorAll('select')).forEach(function(s){Array.from(s.options||[]).forEach(function(o){if(/placa|patente/i.test(o.text||o.label||'')){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));}});});"
+            + " Event('blur',{bubbles:true}));found=String(e.value||'').toUpperCase().indexOf('"
+            + safePlateUpper
+            + "')>=0;break;}}"
             + "if(!found&&fillAttempts<40)return;clearInterval(fillTimer);if(!found)return;if("
             + (index >= 1 && index <= 3)
             + ")return;setTimeout(function(){var"
@@ -474,10 +499,11 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     String script =
         "(function(){try{"
             + findImage
-            + "if(!img||!img.complete||!img.naturalWidth)return;if(img.src.indexOf('data:image/png')===0||img.src.indexOf('data:image/jpeg')===0){AutocarResults.reportCaptcha(img.src);return;}var"
-            + " c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;var"
-            + " x=c.getContext('2d');x.drawImage(img,0,0);"
-            + "AutocarResults.reportCaptcha(c.toDataURL('image/png'));}catch(e){}})();";
+            + "if(!img||!img.complete||!img.naturalWidth)return;if(img.src.indexOf('data:image/png')===0||img.src.indexOf('data:image/jpeg')===0){AutocarResults.reportCaptcha(img.src);return;}"
+            + (index == 3
+                ? "return;"
+                : "var c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;var x=c.getContext('2d');x.drawImage(img,0,0);AutocarResults.reportCaptcha(c.toDataURL('image/png'));")
+            + "}catch(e){}})();";
     webViews.get(index).evaluateJavascript(script, null);
   }
 
@@ -609,6 +635,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     captchaSubmitted = false;
     captchaReady[index] = false;
     imageProcessed[index] = false;
+    loaded[index] = false;
     if (index == 2) sutranQuerySent = false;
     setResult(
         index,
@@ -645,9 +672,26 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
                   + " validación de seguridad aún no termina');}},500);"
             : "b.click();setTimeout(function(){var"
                   + " m=document.querySelector('#LblMensaje');if(m&&m.innerText)AutocarResults.reportPortalMessage(m.innerText);},500);";
+    String plateSelector = PORTALS[index].inputSelector == null ? "" : PORTALS[index].inputSelector;
+    String safePlate = plate.replace("\\", "\\\\").replace("'", "\\'");
+    String ensurePlate =
+        plateSelector.isEmpty()
+            ? ""
+            : "var pf=document.querySelector('"
+                + plateSelector
+                + "');if(pf&&String(pf.value||'').toUpperCase().indexOf('"
+                + safePlate
+                + "')<0){var pd=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');"
+                + "if(pd&&pd.set)pd.set.call(pf,'"
+                + safePlate
+                + "');else pf.value='"
+                + safePlate
+                + "';pf.dispatchEvent(new Event('input',{bubbles:true}));pf.dispatchEvent(new"
+                + " Event('change',{bubbles:true}));}";
     String script =
-        "(function(){if(!window.__autocarAlert){window.__autocarAlert=true;window.alert=function(m){try{AutocarResults.reportPortalMessage(String(m));}catch(e){}};}var"
-            + " e=document.querySelector('"
+        "(function(){if(!window.__autocarAlert){window.__autocarAlert=true;window.alert=function(m){try{AutocarResults.reportPortalMessage(String(m));}catch(e){}};}"
+            + ensurePlate
+            + "var e=document.querySelector('"
             + inputSelector
             + "'),b=document.querySelector('"
             + buttonSelector
@@ -782,6 +826,8 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
 
   private void readResult(int index) {
     if (isFinishing() || index >= webViews.size()) return;
+    // Later scheduled reads are only useful while something is missing.
+    if (resultComplete[index] && (index != 0 || sunarpOfficialImage != null)) return;
     if (index == 2) {
       WebView source = webViews.get(index);
       source.evaluateJavascript(
@@ -862,7 +908,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
               + "state:(document.querySelector('#Spv1_8')||{}).innerText||''};AutocarResults.reportStructured(JSON.stringify(o));}catch(e){}})();";
       webView.evaluateJavascript(mtcReader, null);
     }
-    if (index == 0 && webView.getVisibility() == View.VISIBLE)
+    if (index == 0 && !resultComplete[0] && webView.getVisibility() == View.VISIBLE)
       recognizeRenderedPage(index, webView);
   }
 
@@ -872,7 +918,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     Bitmap bitmap =
         Bitmap.createBitmap(webView.getWidth(), webView.getHeight(), Bitmap.Config.ARGB_8888);
     webView.draw(new Canvas(bitmap));
-    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    recognizer()
         .process(InputImage.fromBitmap(bitmap, 0))
         .addOnSuccessListener(
             text -> {
@@ -1172,6 +1218,7 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
     String indicator = error || needsAction ? "  !" : resultComplete[index] ? "  ✓" : "  ···";
     tab.setText(portal.name + indicator);
     styleTab(tab, index == selectedIndex, error);
+    resultListener.accept(index);
   }
 
   private void updatePurchaseVerdict() {
@@ -1475,7 +1522,9 @@ public class PriorityQueryEngine extends android.view.ContextThemeWrapper {
   public void dispose() {
     disposed = true;
     handler.removeCallbacksAndMessages(null);
+    if (recognizer != null) recognizer.close();
     for (WebView webView : webViews) {
+      if (webView == null) continue;
       webView.stopLoading();
       webView.destroy();
     }

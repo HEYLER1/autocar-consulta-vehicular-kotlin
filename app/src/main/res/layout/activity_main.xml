@@ -13,15 +13,14 @@
         android:background="@color/background"
         android:paddingStart="8dp"
         android:paddingEnd="8dp"
-        app:tabMode="auto"
+        app:tabMode="fixed"
         app:tabGravity="fill"
-        app:tabIndicatorColor="#176A56"
+        app:tabIndicatorColor="@color/navy"
         app:tabIndicatorFullWidth="false"
-        app:tabSelectedTextColor="#103C35"
+        app:tabSelectedTextColor="@color/navy"
         app:tabTextColor="@color/text_secondary">
         <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Inicio" />
         <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Vehículo" />
-        <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Seguros" />
     </com.google.android.material.tabs.TabLayout>
     <FrameLayout android:id="@+id/content_container" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
 </LinearLayout>

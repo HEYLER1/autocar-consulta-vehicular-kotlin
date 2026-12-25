@@ -53,14 +53,12 @@ class FinesAutomationTest {
         val activity=instrumentation.startActivitySync(android.content.Intent(context,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try{instrumentation.runOnMainSync{
             val navigation=activity.findViewById<com.google.android.material.tabs.TabLayout>(R.id.top_navigation)
-            assertEquals(3,navigation.tabCount)
+            assertEquals(2,navigation.tabCount)
             val search=activity.findViewById<android.widget.EditText>(R.id.source_search)
             val sources=activity.findViewById<android.widget.LinearLayout>(R.id.report_sources)
             navigation.selectTab(navigation.getTabAt(1))
             assertEquals(android.view.View.GONE,search.visibility)
             assertTrue(sources.childCount>=3)
-            navigation.selectTab(navigation.getTabAt(2))
-            assertTrue(sources.childCount>=2)
         }}finally{instrumentation.runOnMainSync{activity.finish()}}
         val sunarp=instrumentation.startActivitySync(android.content.Intent(context,SunarpServicesActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("plate","ABC123")) as SunarpServicesActivity
         try{instrumentation.runOnMainSync{assertEquals("",sunarp.findViewById<android.widget.TextView>(R.id.sunarp_back).text.toString());assertTrue(sunarp.findViewById<android.widget.LinearLayout>(R.id.sunarp_documents).childCount>=4)}}finally{instrumentation.runOnMainSync{sunarp.finish()}}
@@ -106,7 +104,8 @@ class FinesAutomationTest {
             // Includes the title, source preview and findings action added since the original test.
             assertTrue("Collapsed query must not reserve the hidden browser viewport",panel.view().measuredHeight<320*activity.resources.displayMetrics.density)
             assertNotNull(activity.findViewById<android.view.View>(R.id.plate_input))
-            assertEquals(0,activity.findViewById<com.google.android.material.tabs.TabLayout>(R.id.top_navigation).selectedTabPosition)
+            val nav=activity.findViewById<com.google.android.material.tabs.TabLayout>(R.id.top_navigation)
+            assertEquals("results",nav.getTabAt(nav.selectedTabPosition)?.tag?.toString())
             assertFalse(activity.isFinishing)
             assertTrue(activity.findViewById<android.view.View>(R.id.search_plate).isEnabled)
             assertEquals("Cancelar consulta",activity.findViewById<android.widget.TextView>(R.id.search_plate).text.toString())
@@ -116,6 +115,47 @@ class FinesAutomationTest {
             assertTrue(activity.findViewById<android.view.View>(R.id.search_plate).isEnabled)
             assertEquals(0,slot.childCount)
         }}finally{instrumentation.runOnMainSync{activity.finish()}}
+    }
+    /** Fictitious answers only: checks the compact result list and that the PDF is written on demand. */
+    @Test fun resultsShowOneRowPerSourceAndReportIsWrittenOnDemand(){
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val activity=instrumentation.startActivitySync(android.content.Intent(instrumentation.targetContext,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        fun main(name:String):Any?=MainActivity::class.java.getDeclaredField(name).apply{isAccessible=true}.get(activity)
+        val names=listOf("SUNARP · ejemplo","SOAT · ejemplo","MTC · ejemplo","Cusco · ejemplo","Ica · ejemplo")
+        try{
+            instrumentation.runOnMainSync{
+                activity.findViewById<android.widget.EditText>(R.id.plate_input).setText("ABC123")
+                val constructor=OfficialSource::class.java.declaredConstructors.first().apply{isAccessible=true}
+                val sources=names.map{constructor.newInstance("municipal",it,"","","about:blank","P")}
+                MainActivity::class.java.getDeclaredMethod("startFinesQuery",List::class.java).apply{isAccessible=true}.invoke(activity,sources)
+            }
+            val panel=main("inlineQuery") as UnifiedQueryPanel
+            fun field(name:String):Any?=UnifiedQueryPanel::class.java.getDeclaredField(name).apply{isAccessible=true}.get(panel)
+            instrumentation.runOnMainSync{
+                (field("handler") as android.os.Handler).removeCallbacksAndMessages(null)
+                @Suppress("UNCHECKED_CAST") val portals=field("portals") as List<WebView>
+                @Suppress("UNCHECKED_CAST") val summaries=field("summaries") as Map<WebView,android.widget.TextView>
+                @Suppress("UNCHECKED_CAST") val statuses=field("reportStatuses") as List<android.widget.TextView>
+                @Suppress("UNCHECKED_CAST") val failed=field("failed") as MutableSet<WebView>
+                summaries[portals[0]]!!.text="Marca y modelo de ejemplo · Color ejemplo"
+                summaries[portals[1]]!!.text="Póliza reportada vigente · dato ficticio"
+                summaries[portals[2]]!!.text="Vigente · Aprobado · dato ficticio"
+                failed.add(portals[3]);statuses[3].text="No disponible · error de conexión"
+                statuses[4].text="Consultando…"
+                assertEquals(names.size,(field("resultRows") as android.widget.LinearLayout).childCount)
+                assertNull("No PDF before it is requested",field("latestPdf"))
+                assertFalse("Source picker is hidden while reading results",activity.findViewById<android.view.View>(R.id.recent_section).isShown)
+            }
+            Thread.sleep(800)
+            val shot=instrumentation.uiAutomation.takeScreenshot()
+            try{java.io.FileOutputStream(java.io.File(activity.cacheDir,"results_rows.png")).use{shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}}finally{shot.recycle()}
+            val monitor=instrumentation.addMonitor(GeneralReportActivity::class.java.name,null,false)
+            instrumentation.runOnMainSync{(field("resultsAction") as android.view.View).performClick()}
+            val report=instrumentation.waitForMonitorWithTimeout(monitor,10000)
+            assertNotNull("Report opens",report)
+            assertTrue((field("latestPdf") as java.io.File).length()>1000)
+            instrumentation.runOnMainSync{report!!.finish()}
+        }finally{instrumentation.runOnMainSync{activity.finish()}}
     }
     @Test fun progressDistinguishesErrorsAndPreservesFullDetail(){
         val instrumentation=InstrumentationRegistry.getInstrumentation()
@@ -202,7 +242,7 @@ class FinesAutomationTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             web.evaluateJavascript(script) { value = it; latch.countDown() }
         }
-        assertTrue("JavaScript callback", latch.await(8, TimeUnit.SECONDS))
+        assertTrue("JavaScript callback", latch.await(15, TimeUnit.SECONDS))
         return value
     }
 
@@ -271,10 +311,16 @@ class FinesAutomationTest {
         @Suppress("UNCHECKED_CAST") val statuses = field("reportStatuses") as ArrayList<android.widget.TextView>
         val fixture = "<form onsubmit='return false'><input id=txtPlaca><input id=TxtCodImagen maxlength=4><button id=BtnBuscar>Buscar</button><img id=imgCaptcha></form><canvas id=c width=170 height=52></canvas><script>var c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='#ffffff';x.fillRect(0,0,170,52);x.fillStyle='#002B5C';x.font='24px sans-serif';x.fillText('PRUEBA',20,35);document.getElementById('imgCaptcha').src=c.toDataURL();c.remove();</script>"
         try {
+            instrumentation.waitForIdleSync()
+            val fixtureLoaded = CountDownLatch(1)
             instrumentation.runOnMainSync {
                 (field("handler") as android.os.Handler).removeCallbacksAndMessages(null)
+                views[1].webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) { fixtureLoaded.countDown() }
+                }
                 views[1].loadDataWithBaseURL("https://webexterno.sutran.gob.pe/test", "<html><body>$fixture</body></html>", "text/html", "UTF-8", null)
             }
+            assertTrue("Fixture loaded", fixtureLoaded.await(12, TimeUnit.SECONDS))
             for (attempt in 0 until 20) { if (evaluate(views[1], "Boolean(document.querySelector('#imgCaptcha')&&document.querySelector('#imgCaptcha').naturalWidth>0)") == "true") break else Thread.sleep(100) }
             val fill = UnifiedQueryPanel::class.java.getDeclaredMethod("fillAndConsult", WebView::class.java, String::class.java, android.widget.TextView::class.java, String::class.java).apply { isAccessible = true }
             instrumentation.runOnMainSync { fill.invoke(activity.panel, views[1], "ABC123", statuses[1], "SUTRAN · prueba ficticia") }

@@ -9,7 +9,6 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:background="@color/navy"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
@@ -22,7 +21,7 @@
             android:contentDescription="Volver"
             android:gravity="center"
             android:text="‹"
-            android:textColor="@color/brand_yellow"
+            android:textColor="@color/navy"
             android:textSize="40sp" />
 
         <LinearLayout
@@ -35,7 +34,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="SUNARP"
-                android:textColor="@color/white"
+                android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
 
@@ -44,8 +43,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:text="Servicios oficiales del vehículo"
-                android:textColor="#C7D6E8"
-                android:textSize="11sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <TextView
@@ -118,7 +117,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Consulta vehicular"
-                        android:textColor="@color/white"
+                        android:textColor="@color/text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -127,8 +126,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="Titular, VIN, motor y características"
-                        android:textColor="#D6E2F0"
-                        android:textSize="11sp" />
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
                 </LinearLayout>
 
                 <TextView
@@ -138,9 +137,9 @@
                     android:gravity="center"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
-                    android:text="GRATIS  ›"
+                    android:text="Gratis  ›"
                     android:textColor="@color/navy"
-                    android:textSize="10sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -151,7 +150,7 @@
                 android:padding="4dp"
                 android:text="Autorrelleno de placa cuando el portal lo permita."
                 android:textColor="@color/navy"
-                android:textSize="11sp" />
+                android:textSize="13sp" />
 
             <TextView
                 style="@style/SectionTitle"
@@ -196,7 +195,7 @@
                 android:gravity="center"
                 android:text="Algunos servicios solicitan cuenta, pago, captcha o datos del propietario."
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="13sp" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

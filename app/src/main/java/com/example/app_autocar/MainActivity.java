@@ -55,10 +55,12 @@ public class MainActivity extends AppCompatActivity {
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     setContentView(R.layout.activity_main);
+    // After the first frame, so that opening the app never waits for these.
+    getWindow().getDecorView().post(() -> new Thread(this::warmUp, "autocar-warmup").start());
     WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
     getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
     WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-        .setAppearanceLightStatusBars(true);
+        .setAppearanceLightStatusBars(IconActions.lightTheme(this));
     View mainRoot = findViewById(R.id.main_root);
     ViewCompat.setOnApplyWindowInsetsListener(
         mainRoot,
@@ -78,47 +80,78 @@ public class MainActivity extends AppCompatActivity {
     showHome();
     resultsPanel.setVisibility(View.GONE);
     com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
+    if (navigation.getTabCount() >= 1) navigation.getTabAt(0).setTag("home");
+    if (navigation.getTabCount() >= 2) navigation.getTabAt(1).setTag("vehicle");
     navigation.addOnTabSelectedListener(new com.google.android.material.tabs.TabLayout.OnTabSelectedListener() {
       @Override public void onTabSelected(com.google.android.material.tabs.TabLayout.Tab tab) {
-        showDestination(NAV_DESTINATIONS[tab.getPosition()]);
+        showDestination(String.valueOf(tab.getTag()));
       }
       @Override public void onTabUnselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
       @Override public void onTabReselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
     });
   }
 
-  private static final int[] NAV_DESTINATIONS = {
-    R.id.nav_home, R.id.nav_vehicle, R.id.nav_insurance
-  };
+  /** Loads the browser engine ahead of the first query and drops reports from previous days. */
+  private void warmUp() {
+    try {
+      androidx.webkit.WebViewCompat.startUpWebView(
+          getApplicationContext(),
+          new androidx.webkit.WebViewStartUpConfig.Builder(Runnable::run)
+              .setShouldRunUiThreadStartUpTasks(false)
+              .build(),
+          (androidx.webkit.WebViewOutcomeReceiver<
+                  androidx.webkit.WebViewStartUpResult, androidx.webkit.WebViewStartupException>)
+              result -> {});
+    } catch (RuntimeException error) {
+      android.util.Log.w("AutocarStartup", "WebView se cargará con la primera consulta", error);
+    }
+    java.io.File[] reports = new java.io.File(getCacheDir(), "reports").listFiles();
+    if (reports == null) return;
+    long limit = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
+    for (java.io.File report : reports)
+      if (report.isFile() && report.lastModified() < limit) report.delete();
+  }
 
-  private void showDestination(int destination) {
+  private void showDestination(String destination) {
     android.widget.ScrollView scroll =
         (android.widget.ScrollView) resultsPanel.getParent().getParent();
     android.view.inputmethod.InputMethodManager keyboard =
         (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
     keyboard.hideSoftInputFromWindow(scroll.getWindowToken(), 0);
-    boolean home = destination == R.id.nav_home;
+    boolean home = "home".equals(destination);
+    boolean results = "results".equals(destination);
+    // Los resultados de la consulta viven dentro de home_extras (secciones de Inicio), así que
+    // al mostrar "Resultados" hay que mantener visibles esas secciones, no ocultarlas.
+    boolean showHomeSections = home || results;
+    // While reading results, only the plate, the cancel button and the answers stay on screen.
+    LinearLayout extras = findViewById(R.id.home_extras);
+    for (int i = 0; i < extras.getChildCount(); i++) {
+      View extra = extras.getChildAt(i);
+      if (extra != inlineQuerySlot) extra.setVisibility(results ? View.GONE : View.VISIBLE);
+    }
     LinearLayout sections = (LinearLayout) resultsPanel.getParent();
     for (int i = 0; i < sections.getChildCount(); i++) {
       View section = sections.getChildAt(i);
-      if (section != resultsPanel) section.setVisibility(home ? View.VISIBLE : View.GONE);
+      if (section != resultsPanel) {
+        section.setVisibility(showHomeSections ? View.VISIBLE : View.GONE);
+      }
     }
-    if (recentPlates.isEmpty()) findViewById(R.id.recent_section).setVisibility(View.GONE);
+    if (results || recentPlates.isEmpty()) findViewById(R.id.recent_section).setVisibility(View.GONE);
     sourceSearch.setVisibility(View.GONE);
     TextView screenTitle = findViewById(R.id.directory_title);
-    screenTitle.setText(
-        destination == R.id.nav_insurance
-                ? "Seguros e historial"
-                : "Datos del vehículo");
-    if (destination == R.id.nav_home) {
+    if (results) {
+      screenTitle.setText("Resultados");
       resultsPanel.setVisibility(View.GONE);
       scroll.smoothScrollTo(0, 0);
+      return;
+    }
+    screenTitle.setText(home ? "Inicio" : "Datos del vehículo");
+    if (home) {
+      resultsPanel.setVisibility(View.GONE);
+      if (!queryRunning) scroll.smoothScrollTo(0, 0);
     } else {
       resultsPanel.setVisibility(View.VISIBLE);
-      selectCategory(
-          destination == R.id.nav_insurance
-                  ? CATEGORY_INSURANCE
-                  : CATEGORY_VEHICLE);
+      selectCategory(CATEGORY_VEHICLE);
       resultsPanel.post(() -> scroll.smoothScrollTo(0, 0));
     }
   }
@@ -161,17 +194,7 @@ public class MainActivity extends AppCompatActivity {
     inlineQuerySlot.setOrientation(LinearLayout.VERTICAL);
     extras.addView(inlineQuerySlot);
     addInlineSourceSelection(extras, homeConsult, plateInput);
-    LinearLayout converter = CurrencyConverter.buildView(this);
-    converter.setBackgroundResource(R.drawable.bg_round_card);
-    TextView currencyTitle = new TextView(this);
-    currencyTitle.setText("Conversor de moneda");
-    currencyTitle.setTextColor(Color.rgb(16, 60, 53));
-    currencyTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-    currencyTitle.setPadding(dp(4), 0, 0, dp(4));
-    converter.addView(currencyTitle, 0);
-    LinearLayout.LayoutParams converterLayout = new LinearLayout.LayoutParams(-1, -2);
-    converterLayout.topMargin = dp(12);
-    extras.addView(converter, converterLayout);
+    addConverter(extras);
     LinearLayout recentContainer = root.findViewById(R.id.recent_container);
     renderRecentPlates(root, recentContainer, plateInput);
     TextView clearHistory = root.findViewById(R.id.clear_recent);
@@ -189,6 +212,34 @@ public class MainActivity extends AppCompatActivity {
     ((TextView) resultsPanel.findViewById(R.id.results_plate))
         .setText(currentPlate.isEmpty() ? "Sin placa" : PlateUtils.display(currentPlate));
     renderSources();
+  }
+
+  /** The converter, and its exchange rate request, are only created when opened. */
+  private void addConverter(LinearLayout parent) {
+    LinearLayout card = new LinearLayout(this);
+    card.setOrientation(LinearLayout.VERTICAL);
+    card.setBackgroundResource(R.drawable.bg_round_card);
+    card.setPadding(dp(18), dp(4), dp(18), dp(4));
+    TextView heading = new TextView(this);
+    heading.setText("Conversor de moneda  ▾");
+    heading.setTextSize(15);
+    heading.setTextColor(getColor(R.color.text_primary));
+    heading.setMinHeight(dp(52));
+    heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+    card.addView(heading);
+    heading.setOnClickListener(
+        v -> {
+          if (card.getChildCount() == 1) card.addView(CurrencyConverter.buildView(this));
+          else {
+            View body = card.getChildAt(1);
+            body.setVisibility(body.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+          }
+          boolean open = card.getChildAt(1).getVisibility() == View.VISIBLE;
+          heading.setText("Conversor de moneda" + (open ? "  ▴" : "  ▾"));
+        });
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+    params.topMargin = dp(12);
+    parent.addView(card, params);
   }
 
   private void addPreparedChecks(List<OfficialSource> checks, String plate) {
@@ -438,7 +489,7 @@ public class MainActivity extends AppCompatActivity {
                 ? "Consultas complementarias. El reporte SOAT de SBS se consulta desde Inicio."
                 : "Trámites y verificaciones adicionales. La ficha vehicular y la revisión técnica se consultan desde Inicio.");
     help.setTextSize(13);
-    help.setTextColor(Color.parseColor("#6B7280"));
+    help.setTextColor(getColor(R.color.text_secondary));
     help.setPadding(dp(4), dp(8), dp(4), dp(16));
     sourceContainer.addView(help);
     LayoutInflater inflater = LayoutInflater.from(this);
@@ -485,14 +536,21 @@ public class MainActivity extends AppCompatActivity {
           .setText(registryServices ? "Documentos, alertas y seguimiento registral" : source.description);
       TextView status = row.findViewById(R.id.report_source_status);
       boolean opened = openedSources.contains(source.title);
-      status.setText(opened ? "ABIERTA" : source.accessLabel.toUpperCase());
-      styleStatus(status, opened);
+      status.setText(opened ? "Abierta" : source.accessLabel);
       row.setOnClickListener(view -> {
         if (ManualVerificationCatalog.SOURCES.contains(source)) {
+          Intent intent = new Intent(this, WebViewActivity.class);
+          intent.putExtra(WebViewActivity.EXTRA_TITLE, source.title);
+          intent.putExtra(WebViewActivity.EXTRA_URL, source.url);
+          intent.putExtra(WebViewActivity.EXTRA_PLATE, currentPlate);
           try {
-            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(source.url)));
+            startActivity(intent);
           } catch (android.content.ActivityNotFoundException e) {
-            android.widget.Toast.makeText(this, "No hay navegador disponible", android.widget.Toast.LENGTH_SHORT).show();
+            try {
+              startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(source.url)));
+            } catch (android.content.ActivityNotFoundException ignored) {
+              android.widget.Toast.makeText(this, "No hay navegador disponible", android.widget.Toast.LENGTH_SHORT).show();
+            }
           }
         } else {
           openSource(source);
@@ -500,7 +558,7 @@ public class MainActivity extends AppCompatActivity {
       });
       sourceContainer.addView(row);
       View separator = new View(this);
-      separator.setBackgroundColor(Color.parseColor("#E7EAF0"));
+      separator.setBackgroundColor(getColor(R.color.divider));
       sourceContainer.addView(separator, new LinearLayout.LayoutParams(-1, dp(1)));
       visibleCount++;
     }
@@ -575,7 +633,7 @@ public class MainActivity extends AppCompatActivity {
     }
     LinearLayout panel = new LinearLayout(this);
     panel.setOrientation(LinearLayout.VERTICAL);
-    panel.setPadding(dp(14), dp(4), dp(14), dp(4));
+    panel.setPadding(dp(18), dp(4), dp(18), dp(4));
     panel.setBackgroundResource(R.drawable.bg_round_card);
     parent.addView(panel);
     LinearLayout heading = new LinearLayout(this);
@@ -584,15 +642,16 @@ public class MainActivity extends AppCompatActivity {
     TextView title = new TextView(this);
     title.setText("Elegir fuentes  ▾");
     title.setGravity(android.view.Gravity.CENTER_VERTICAL);
-    title.setTextSize(14);
-    title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-    title.setTextColor(Color.parseColor("#002B5C"));
+    title.setTextSize(15);
+    title.setTextColor(getColor(R.color.text_primary));
     heading.addView(title, new LinearLayout.LayoutParams(0, dp(36), 1));
     TextView count = new TextView(this);
-    count.setTextSize(12);
-    count.setTextColor(Color.parseColor("#6B7280"));
+    count.setTextSize(14);
+    count.setTextColor(getColor(R.color.text_secondary));
     heading.addView(count);
     List<Runnable> groupLabels = new ArrayList<>();
+    List<View> groupBodies = new ArrayList<>();
+    android.content.res.ColorStateList idleTint = consult.getBackgroundTintList();
     Runnable refresh =
         () -> {
           int n = 0;
@@ -601,6 +660,12 @@ public class MainActivity extends AppCompatActivity {
           groupLabels.forEach(Runnable::run);
           consult.setText(queryRunning ? "Cancelar consulta" : "Consultar");
           consult.setEnabled(queryRunning || n > 0);
+          // Cancelling is available but quiet: the answers are what matters while querying.
+          consult.setBackgroundTintList(
+              queryRunning
+                  ? android.content.res.ColorStateList.valueOf(getColor(R.color.blue_soft))
+                  : idleTint);
+          consult.setTextColor(getColor(queryRunning ? R.color.navy : R.color.on_navy));
           preferences
               .edit()
               .putStringSet("selected_fines_sources", new java.util.HashSet<>(selected))
@@ -609,7 +674,7 @@ public class MainActivity extends AppCompatActivity {
     refreshHomeSelection = refresh;
     TextView recommendation = new TextView(this);
     recommendation.setTextSize(12);
-    recommendation.setTextColor(Color.parseColor("#6B7280"));
+    recommendation.setTextColor(getColor(R.color.text_secondary));
     recommendation.setPadding(0, 0, 0, dp(6));
     panel.addView(recommendation);
     LinearLayout grid = new LinearLayout(this);
@@ -631,16 +696,16 @@ public class MainActivity extends AppCompatActivity {
     creds.setMinHeight(dp(48));
     creds.setGravity(android.view.Gravity.CENTER_VERTICAL);
     creds.setOnClickListener(v -> managePortalCredentials());
-    cities.addView(profile);
     cities.setVisibility(View.GONE);
     panel.addView(cities);
-    panel.addView(creds);
     grid.setVisibility(View.GONE);
-    heading.setMinimumHeight(dp(48));
+    heading.setMinimumHeight(dp(52));
     java.util.function.Consumer<Boolean> showSources = expand -> {
       title.setText(expand ? "Elegir fuentes  ▴" : "Elegir fuentes  ▾");
       grid.setVisibility(expand ? View.VISIBLE : View.GONE);
       cities.setVisibility(expand ? View.VISIBLE : View.GONE);
+      for (View body : groupBodies) body.setVisibility(expand ? View.VISIBLE : View.GONE);
+      groupLabels.forEach(Runnable::run);
     };
     heading.setOnClickListener(v -> showSources.accept(grid.getVisibility() != View.VISIBLE));
     java.util.Map<OfficialSource, View> chips = new java.util.HashMap<>();
@@ -684,11 +749,11 @@ public class MainActivity extends AppCompatActivity {
             chip.setStrokeWidth(dp(1));
             chip.setStrokeColor(
                 android.content.res.ColorStateList.valueOf(
-                    Color.parseColor(on ? "#002B5C" : "#DFE5ED")));
+                    getColor(on ? R.color.navy : R.color.divider)));
             chip.setBackgroundTintList(
                 android.content.res.ColorStateList.valueOf(
-                    Color.parseColor(on ? "#002B5C" : "#F5F7FA")));
-            chip.setTextColor(Color.parseColor(on ? "#FFFFFF" : "#002B5C"));
+                    getColor(on ? R.color.navy : R.color.surface)));
+            chip.setTextColor(getColor(on ? R.color.on_navy : R.color.text_primary));
             chip.setIconResource(0);
             chip.setContentDescription(
                 source.title + (on ? ", seleccionada" : ", no seleccionada"));
@@ -711,9 +776,13 @@ public class MainActivity extends AppCompatActivity {
             refresh.run();
           });
     }
+    String[] shownRegion = {null};
     Runnable reorder =
         () -> {
           String region = PlateRegion.region(plateInput.getText().toString());
+          // The order depends only on the zone: do not rebuild every chip on each keystroke.
+          if (region.equals(shownRegion[0])) return;
+          shownRegion[0] = region;
           boolean any = false;
           for (OfficialSource s : options)
             if (PlateRegion.recommended(plateInput.getText().toString(), s.title)) any = true;
@@ -750,19 +819,20 @@ public class MainActivity extends AppCompatActivity {
           grid.removeAllViews();
           cities.removeAllViews();
           groupLabels.clear();
+          groupBodies.clear();
           if (recommendation.getParent() != null)
             ((android.view.ViewGroup) recommendation.getParent()).removeView(recommendation);
           addSourceGroup(grid, "Esenciales", null, ordered.stream()
-              .filter(s -> priorityIndex(s) >= 0).collect(java.util.stream.Collectors.toList()), chips, 2, selected, groupLabels, null);
+              .filter(s -> priorityIndex(s) >= 0).collect(java.util.stream.Collectors.toList()), chips, 2, selected, groupLabels, groupBodies, null);
           addSourceGroup(cities, "Multas por ciudad", recommendation, ordered.stream()
               .filter(s -> priorityIndex(s) < 0 && !ManualVerificationCatalog.TRAFFIC.contains(s))
-              .collect(java.util.stream.Collectors.toList()), chips, 3, selected, groupLabels, null);
+              .collect(java.util.stream.Collectors.toList()), chips, 3, selected, groupLabels, groupBodies, null);
           if (profile.getParent() instanceof android.view.ViewGroup)
             ((android.view.ViewGroup) profile.getParent()).removeView(profile);
           profile.setVisibility(View.VISIBLE);
           addSourceGroup(cities, "Verificación en el portal", null, ordered.stream()
               .filter(ManualVerificationCatalog.TRAFFIC::contains)
-              .collect(java.util.stream.Collectors.toList()), chips, 2, selected, groupLabels, profile);
+              .collect(java.util.stream.Collectors.toList()), chips, 2, selected, groupLabels, groupBodies, profile);
         };
     plateInput.addTextChangedListener(
         new SimpleTextWatcher() {
@@ -773,6 +843,17 @@ public class MainActivity extends AppCompatActivity {
         });
     reorder.run();
     refresh.run();
+    plateInput.setOnEditorActionListener(
+        (v, action, event) -> {
+          boolean enterKey =
+              event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER;
+          if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH && !enterKey)
+            return false;
+          boolean released =
+              event != null && event.getAction() != android.view.KeyEvent.ACTION_DOWN;
+          if (!queryRunning && !released) consult.performClick();
+          return true;
+        });
     consult.setOnClickListener(
         v -> {
           if (queryRunning) {
@@ -781,7 +862,11 @@ public class MainActivity extends AppCompatActivity {
           }
           java.util.ArrayList<OfficialSource> chosen = new java.util.ArrayList<>();
           for (OfficialSource s : options) if (selected.contains(s.url)) chosen.add(s);
-          if (!chosen.isEmpty() && preparePlate(plateInput)) {
+          if (chosen.isEmpty()) {
+            android.widget.Toast.makeText(this, "Selecciona al menos una fuente", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+          }
+          if (preparePlate(plateInput)) {
             grid.setVisibility(View.GONE);
             title.setText("Elegir fuentes  ▾");
             cities.setVisibility(View.GONE);
@@ -793,10 +878,10 @@ public class MainActivity extends AppCompatActivity {
 
   private void addSourceGroup(LinearLayout parent, String title, View hint,
       List<OfficialSource> group, java.util.Map<OfficialSource, View> chips, int columns,
-      java.util.Set<String> selected, List<Runnable> labels, View footer) {
+      java.util.Set<String> selected, List<Runnable> labels, List<View> bodies, View footer) {
     if (group.isEmpty()) return;
     TextView heading = new TextView(this);
-    heading.setTextColor(Color.rgb(16, 60, 53));
+    heading.setTextColor(getColor(R.color.navy));
     heading.setTypeface(null, android.graphics.Typeface.BOLD);
     heading.setMinHeight(dp(48));
     heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -805,6 +890,7 @@ public class MainActivity extends AppCompatActivity {
     body.setOrientation(LinearLayout.VERTICAL);
     body.setVisibility(View.GONE);
     parent.addView(body);
+    bodies.add(body);
     Runnable updateLabel = () -> {
       long count = group.stream().filter(s -> selected.contains(s.url)).count();
       heading.setText(title + " · " + count + " de " + group.size()
@@ -888,8 +974,11 @@ public class MainActivity extends AppCompatActivity {
     addPreparedChecks(assisted, currentPlate);
     if (names.isEmpty()) {
       selectHomeTab();
-      inlineQuerySlot.post(() -> inlineQuerySlot.requestRectangleOnScreen(
-          new android.graphics.Rect(0, 0, inlineQuerySlot.getWidth(), dp(80)), false));
+      inlineQuerySlot.post(() -> {
+        android.widget.ScrollView scroll =
+            (android.widget.ScrollView) ((FrameLayout) findViewById(R.id.content_container)).getChildAt(0);
+        scrollToResults(scroll);
+      });
       return;
     }
     Intent intent =
@@ -908,20 +997,26 @@ public class MainActivity extends AppCompatActivity {
           queryRunning = false;
           homeInput.setEnabled(true);
           refreshHomeSelection.run();
+          // Mantener la pestaña Resultados para que el usuario revise todo lo consultado.
+          showResultsTab();
+          com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
+          for (int i = 0; i < navigation.getTabCount(); i++) {
+            if ("results".equals(String.valueOf(navigation.getTabAt(i).getTag()))) {
+              navigation.selectTab(navigation.getTabAt(i));
+              break;
+            }
+          }
         });
     inlineQuery.start();
     inlineQuerySlot.addView(inlineQuery.view(), 0, new LinearLayout.LayoutParams(-1, -2));
-    selectHomeTab();
-    inlineQuerySlot.post(
-        () -> {
-          android.widget.ScrollView scroll =
-              (android.widget.ScrollView)
-                  ((FrameLayout) findViewById(R.id.content_container)).getChildAt(0);
-          android.graphics.Rect rect = new android.graphics.Rect();
-          inlineQuerySlot.getDrawingRect(rect);
-          scroll.offsetDescendantRectToMyCoords(inlineQuerySlot, rect);
-          scroll.smoothScrollTo(0, rect.top);
-        });
+    showResultsTab();
+    com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
+    for (int i = 0; i < navigation.getTabCount(); i++) {
+      if ("results".equals(String.valueOf(navigation.getTabAt(i).getTag()))) {
+        navigation.selectTab(navigation.getTabAt(i));
+        break;
+      }
+    }
   }
 
   private int priorityIndex(OfficialSource s) {
@@ -940,6 +1035,8 @@ public class MainActivity extends AppCompatActivity {
     }
     inlineQuerySlot.removeAllViews();
     queryRunning = false;
+    hideResultsTab();
+    selectHomeTab();
     EditText input = findViewById(R.id.plate_input);
     if (input != null) input.setEnabled(true);
     if (refreshHomeSelection != null) refreshHomeSelection.run();
@@ -952,24 +1049,15 @@ public class MainActivity extends AppCompatActivity {
     super.onDestroy();
   }
 
-  private void styleStatus(TextView view, boolean opened) {
-    GradientDrawable background = new GradientDrawable();
-    background.setCornerRadius(dp(20));
-    background.setColor(Color.parseColor(opened ? "#E7F7EF" : "#E7EEF6"));
-    view.setTextColor(Color.parseColor(opened ? "#157347" : "#002B5C"));
-    view.setBackground(background);
-  }
-
   private void renderRecentPlates(View root, LinearLayout container, EditText plateInput) {
     container.removeAllViews();
     root.findViewById(R.id.recent_section)
         .setVisibility(recentPlates.isEmpty() ? View.GONE : View.VISIBLE);
     for (String plate : recentPlates) {
       TextView chip = new TextView(this);
-      chip.setText("◷  " + PlateUtils.display(plate));
+      chip.setText(PlateUtils.display(plate));
       chip.setTextColor(ContextCompat.getColor(this, R.color.navy));
-      chip.setTextSize(13);
-      chip.setTypeface(chip.getTypeface(), android.graphics.Typeface.BOLD);
+      chip.setTextSize(14);
       chip.setGravity(android.view.Gravity.CENTER);
       chip.setPadding(dp(14), 0, dp(14), 0);
       GradientDrawable background = new GradientDrawable();
@@ -978,7 +1066,7 @@ public class MainActivity extends AppCompatActivity {
       background.setStroke(dp(1), ContextCompat.getColor(this, R.color.divider));
       chip.setBackground(background);
       LinearLayout.LayoutParams params =
-          new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
+          new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
       params.setMarginEnd(dp(9));
       chip.setLayoutParams(params);
       chip.setOnClickListener(
@@ -1001,7 +1089,49 @@ public class MainActivity extends AppCompatActivity {
 
   private void selectHomeTab() {
     com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
-    navigation.selectTab(navigation.getTabAt(0));
+    if (navigation.getTabCount() > 0) navigation.selectTab(navigation.getTabAt(0));
+  }
+
+  private void scrollToResults(android.widget.ScrollView scroll) {
+    if (scroll == null || inlineQuerySlot == null) return;
+    // Varios intentos: al cambiar de pestaña el layout puede medirse después.
+    long[] delays = {0, 250};
+    for (long delay : delays) {
+      scroll.postDelayed(
+          () -> {
+            if (inlineQuerySlot == null || inlineQuerySlot.getVisibility() != View.VISIBLE) return;
+            android.graphics.Rect rect = new android.graphics.Rect();
+            inlineQuerySlot.getDrawingRect(rect);
+            scroll.offsetDescendantRectToMyCoords(inlineQuerySlot, rect);
+            scroll.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
+          },
+          delay);
+    }
+  }
+
+  private void showResultsTab() {
+    com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
+    if (navigation == null) return;
+    for (int i = 0; i < navigation.getTabCount(); i++) {
+      if ("results".equals(String.valueOf(navigation.getTabAt(i).getTag()))) return;
+    }
+    com.google.android.material.tabs.TabLayout.Tab tab = navigation.newTab();
+    tab.setText("Resultados");
+    tab.setTag("results");
+    // Insert between Inicio (0) and Vehículo (1)
+    int pos = Math.min(1, navigation.getTabCount());
+    navigation.addTab(tab, pos);
+  }
+
+  private void hideResultsTab() {
+    com.google.android.material.tabs.TabLayout navigation = findViewById(R.id.top_navigation);
+    if (navigation == null) return;
+    for (int i = 0; i < navigation.getTabCount(); i++) {
+      if ("results".equals(String.valueOf(navigation.getTabAt(i).getTag()))) {
+        navigation.removeTabAt(i);
+        return;
+      }
+    }
   }
 
   private void loadRecentPlates() {

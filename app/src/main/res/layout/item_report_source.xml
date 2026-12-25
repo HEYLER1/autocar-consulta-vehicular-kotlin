@@ -6,9 +6,9 @@
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
-    android:minHeight="88dp"
+    android:minHeight="72dp"
     android:orientation="horizontal"
-    android:paddingStart="14dp"
+    android:paddingStart="18dp"
     android:paddingTop="10dp"
     android:paddingEnd="12dp"
     android:paddingBottom="10dp">
@@ -21,16 +21,15 @@
         android:gravity="center"
         android:textColor="@color/navy"
         android:textSize="13sp"
-        android:textStyle="bold" />
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
-        <TextView android:id="@+id/report_source_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="2" android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
-        <TextView android:id="@+id/report_source_description" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:ellipsize="end" android:maxLines="2" android:textColor="@color/text_secondary" android:textSize="12sp" />
+        <TextView android:id="@+id/report_source_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="2" android:textColor="@color/text_primary" android:textSize="16sp" />
+        <TextView android:id="@+id/report_source_description" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="2" android:textColor="@color/text_secondary" android:textSize="13sp" />
     </LinearLayout>
 
     <TextView
@@ -41,8 +40,8 @@
         android:maxLines="1"
         android:paddingStart="9dp"
         android:paddingEnd="9dp"
-        android:textSize="9sp"
-        android:textStyle="bold" />
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
 
-    <TextView android:layout_width="20dp" android:layout_height="match_parent" android:gravity="center" android:text="›" android:textColor="#B0BEC5" android:textSize="24sp" />
+    <TextView android:layout_width="20dp" android:layout_height="match_parent" android:gravity="center" android:text="›" android:textColor="@color/dot_idle" android:textSize="24sp" />
 </LinearLayout>
